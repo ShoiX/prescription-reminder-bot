@@ -1,0 +1,171 @@
+# Prescription Telegram Bot
+
+A Telegram bot that reads photos of prescriptions (handwritten or printed),
+extracts the medication, instructions, and dosing schedule using self-hosted
+vision/language models, and reminds the user when it's time to take each dose.
+
+Built as a portfolio project to demonstrate: decoupled service architecture,
+clean/testable code, self-hosted model deployment with cost-aware
+infrastructure, and security-conscious handling of health-adjacent data.
+
+> **Not a medical device.** This is a personal-use demonstration project.
+> Telegram is not a HIPAA/DPA-compliant transport, and no output from this
+> system should be trusted without the user's own review — see
+> [Human-in-the-loop](#human-in-the-loop) below.
+
+---
+
+## How it works
+
+```
+Telegram photo
+      │
+      ▼
+bot-gateway ──[prescription.uploaded]──► RabbitMQ ──► parser-worker
+      ▲                                                    │
+      │                                        invokes SageMaker Async endpoint
+      │                                     (PaddleOCR-VL + MedGemma, one container)
+      │                                                    │
+      └──[prescription.parsed]◄── RabbitMQ ◄────────────────┘
+      (confirmation keyboard shown to user)
+
+scheduler (ticker) ──[reminder.due]──► notifier ──► Telegram
+```
+
+1. **bot-gateway** receives the photo via Telegram webhook, strips EXIF,
+   stores it in S3, and publishes an event. It never talks to a model.
+2. **parser-worker** uploads the image to S3, invokes the SageMaker Async
+   endpoint, and waits for the result via the SNS success/failure topic.
+3. The endpoint runs **both** models in a single request:
+   - **PaddleOCR-VL** reads the photo and extracts raw sig text.
+   - **MedGemma** structures that text into the `Schedule` JSON shape
+     described below — or returns a `no_sig_found` / `unreadable` status
+     if the image doesn't contain a parseable prescription.
+4. The bot shows the user a confirmation keyboard. **Nothing is saved as
+   active until the user confirms.**
+5. **scheduler** materializes upcoming doses from confirmed medications and
+   claims due ones every 15 minutes.
+6. **notifier** sends the reminder message at the scheduled time.
+
+---
+
+## Stack
+
+| Concern | Choice |
+|---|---|
+| Runtime | Node.js |
+| Message bus | RabbitMQ (quorum queues, DLX + TTL retries) |
+| Database | PostgreSQL |
+| Model hosting | AWS SageMaker Async Inference (scale-to-zero), single container, models baked into the image |
+| Vision model | PaddleOCR-VL — reads the prescription photo |
+| Structuring model | MedGemma 4B — text → structured schedule |
+| Object storage | S3 (prescription images, Async I/O payloads) |
+
+### Why these choices
+
+- **SageMaker Async, scale-to-zero, single endpoint for both models** — GPU
+  hosting only bills while the instance is running; `MinCapacity: 0` via
+  Application Auto Scaling drops it to zero between requests. One endpoint
+  instead of two avoids paying for two independent cold starts per request.
+  Cold-start latency (roughly 1–3 minutes with the models baked into the
+  image) is an accepted tradeoff for this project — not a production
+  latency target.
+- **MedGemma 4B, not 27B** — sig structuring is shallow pattern extraction,
+  not multi-step clinical reasoning. 4B is cheaper to host, faster to cold
+  start, and the 27B variant's own docs note unevaluated quality loss under
+  the quantization required to fit common GPU instances.
+- **No deterministic pre-parser** — sig structuring is routed through
+  MedGemma for every prescription, by design choice, rather than a
+  regex/lookup-table fallback layer.
+
+---
+
+## Schedule JSON
+
+Stored as `jsonb` on the `medications` table. A small discriminated union
+covering the common outpatient dosing patterns:
+
+```jsonc
+{
+  "v": 1,
+  "kind": "fixed_times",          // fixed_times | every_x_hours | as_needed
+  "times": ["08:00", "20:00"],    // kind=fixed_times, LOCAL wall-clock
+  "interval_hours": 8,            // kind=every_x_hours
+  "anchor": "08:00",              // kind=every_x_hours, first dose of the day
+  "duration": { "kind": "days", "value": 7 },   // | {"kind":"doses","value":21}
+                                                 // | {"kind":"ongoing"}
+  "dose": { "amount": 1, "unit": "tablet" },
+  "food": "after_meal"            // before_meal | after_meal | with_food | null
+}
+```
+
+**Rules:**
+- Times are stored as local wall-clock strings, resolved to UTC instants
+  only at dose-materialization time — never store pre-resolved UTC in the
+  schedule itself, or DST/travel breaks it.
+- `as_needed` produces no reminders — PRN medications are logged, not nagged.
+
+### Model output envelope
+
+The structuring model returns one of three shapes:
+
+```jsonc
+{ "status": "ok", "schedule": { ... } }
+{ "status": "no_sig_found", "reason": "..." }
+{ "status": "unreadable", "reason": "..." }
+```
+
+Both non-`ok` statuses surface the same UX to the user: a prompt to retake
+or crop the photo. Nothing is guessed when the model isn't confident.
+
+---
+
+## Database schema
+
+```sql
+users            (id, telegram_id, timezone, created_at)
+prescriptions    (id, user_id, image_key, status, raw_extraction jsonb, created_at)
+medications      (id, user_id, prescription_id, medicine, sig, schedule jsonb,
+                   starts_on, ends_on, active, created_at)
+doses            (id, medication_id, scheduled_at, status, sent_at,
+                   unique(medication_id, scheduled_at))
+```
+
+`doses.scheduled_at` is a resolved UTC instant. The unique constraint on
+`(medication_id, scheduled_at)` makes dose materialization idempotent —
+safe to run twice, safe to crash mid-run.
+
+---
+
+## Human-in-the-loop
+
+No model output is ever persisted as an active medication without explicit
+user confirmation via the Telegram inline keyboard. This applies regardless
+of the model's reported confidence. The system is a drafting assistant for
+medication schedules, not an autonomous one.
+
+---
+
+## Security notes
+
+- **Callback data is never trusted for authorization.** Every Telegram
+  callback query is re-scoped server-side (`WHERE id = $1 AND user_id = $2`)
+  at the repository layer — never exposed as a bare `findById`.
+- **Model output is treated as untrusted data**, validated against a strict
+  schema before use, never interpolated into SQL or shell commands.
+- **Images**: EXIF stripped on ingest, encrypted at rest, deleted on
+  confirmation or after a TTL. A `/delete_my_data` command is supported.
+- **Logging**: structured, with a redaction allowlist — extracted text,
+  image bytes, and raw model output are never logged.
+- **Webhook**: verified against `X-Telegram-Bot-Api-Secret-Token` on every
+  request.
+- **Uploads**: MIME allowlist, max file size, per-user rate limit.
+
+---
+
+
+## Getting started
+
+> Fill in as the codebase comes together.
+
+---
