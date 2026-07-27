@@ -5,7 +5,8 @@
   "type": "module",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "dev": "nodemon --watch src --watch ../../packages src/index.js"
   },
   "dependencies": {
     "@prescription-bot/shared-config": "^1.0.0",

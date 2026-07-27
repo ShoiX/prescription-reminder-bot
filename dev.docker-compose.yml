@@ -34,7 +34,7 @@ services:
   bot-gateway:
     build:
       context: .
-      dockerfile: services/bot-gateway/Dockerfile
+      dockerfile: services/bot-gateway/dev.Dockerfile
     env_file:
       - services/bot-gateway/.env
     environment:
@@ -43,6 +43,9 @@ services:
       PORT: 5000
     ports:
       - "5000:5000"
+    volumes:
+      - ./services/bot-gateway/src:/app/services/bot-gateway/src
+      - ./packages:/app/packages
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,10 +55,13 @@ services:
   parser-worker:
     build:
       context: .
-      dockerfile: services/parser-worker/Dockerfile
+      dockerfile: services/parser-worker/dev.Dockerfile
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
+    volumes:
+      - ./services/parser-worker/src:/app/services/parser-worker/src
+      - ./packages:/app/packages
     depends_on:
       postgres:
         condition: service_healthy
@@ -65,10 +71,13 @@ services:
   scheduler:
     build:
       context: .
-      dockerfile: services/scheduler/Dockerfile
+      dockerfile: services/scheduler/dev.Dockerfile
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
+    volumes:
+      - ./services/scheduler/src:/app/services/scheduler/src
+      - ./packages:/app/packages
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,10 +87,13 @@ services:
   notifier:
     build:
       context: .
-      dockerfile: services/notifier/Dockerfile
+      dockerfile: services/notifier/dev.Dockerfile
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
+    volumes:
+      - ./services/notifier/src:/app/services/notifier/src
+      - ./packages:/app/packages
     depends_on:
       postgres:
         condition: service_healthy
