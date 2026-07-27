@@ -18,11 +18,16 @@ each one implemented.
 - Test runner: Vitest. `npm test` from root runs every service's
   `test/unit/` suite; `npm run test:integration` is the separate, slower
   suite for `test/integration/` (real Postgres/RabbitMQ) once those exist.
-- DB migrations: plain numbered SQL files in `db/migrations/`, applied via
-  `npm run migrate` (or the `migrate` one-shot service in
-  `dev.docker-compose.yml`).
-- `dev.docker-compose.yml` orchestrates Postgres, RabbitMQ, the `migrate`
-  step, and all 4 services for local dev.
+- DB migrations: plain numbered SQL files in `db/migrations/`. In
+  `dev.docker-compose.yml`, Postgres applies them itself on first boot via
+  `docker-entrypoint-initdb.d` (the directory is mounted in, and the image
+  runs any `*.sql` it finds there, in name order, the first time it
+  initializes an empty data directory — never again after that). Use
+  `npm run migrate` to apply new migration files against an
+  already-initialized dev Postgres (or any non-Compose Postgres) without
+  wiping the volume.
+- `dev.docker-compose.yml` orchestrates Postgres (self-initializing via the
+  migrations directory), RabbitMQ, and all 4 services for local dev.
 
 ## What this project is
 
@@ -78,7 +83,7 @@ Key design decisions to preserve when extending this system:
 prescription_bot/
 ├── package.json              # workspaces: ["services/*", "packages/*"]
 ├── vitest.config.js          # root test config, scans all services/packages
-├── dev.docker-compose.yml    # postgres, rabbitmq, migrate, + all 4 services
+├── dev.docker-compose.yml    # postgres (self-initializing), rabbitmq, + all 4 services
 ├── db/migrations/            # plain numbered .sql files + run-migrations.js
 ├── services/
 │   ├── bot-gateway/          # implemented (echo-bot seed)

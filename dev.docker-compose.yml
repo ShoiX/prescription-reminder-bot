@@ -9,6 +9,14 @@ services:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Postgres runs any *.sql file found here, in name order, but only
+      # once — the first time it initializes an empty data directory. Our
+      # migration files are already numbered (001_, 002_, ...) so they run
+      # in the right order with no extra init.sql needed. Adding a new
+      # migration file later won't apply to an already-initialized volume —
+      # run `npm run migrate` against the running container, or
+      # `docker compose down -v` to reinitialize from scratch.
+      - ./db/migrations:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U prescription_bot"]
       interval: 5s
@@ -26,21 +34,6 @@ services:
       timeout: 5s
       retries: 5
 
-  # One-shot: applies db/migrations/*.sql, then exits. Services wait on it
-  # via `service_completed_successfully` rather than each running migrations
-  # themselves.
-  migrate:
-    image: node:22-slim
-    working_dir: /app
-    volumes:
-      - .:/app
-    environment:
-      DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
-    command: sh -c "npm install --omit=dev && node db/migrations/run-migrations.js"
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   bot-gateway:
     build:
       context: .
@@ -54,8 +47,8 @@ services:
     ports:
       - "5000:5000"
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 
@@ -67,8 +60,8 @@ services:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 
@@ -80,8 +73,8 @@ services:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 
@@ -93,8 +86,8 @@ services:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 
