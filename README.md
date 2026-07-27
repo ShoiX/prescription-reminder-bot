@@ -173,7 +173,7 @@ npm workspaces monorepo — `services/*` (the 4 services) and `packages/*`
 prescription_bot/
 ├── package.json              # workspaces: ["services/*", "packages/*"]
 ├── dev.docker-compose.yml    # postgres (self-initializing), rabbitmq, + all 4 services
-├── db/migrations/            # SQL migrations + run-migrations.js
+├── db/schema/                # schema.sql — the whole DB schema, locked as-is
 ├── services/
 │   ├── bot-gateway/          # implemented (Telegram webhook + echo-bot seed)
 │   ├── parser-worker/        # scaffolded, not yet implemented
@@ -201,12 +201,11 @@ npm test                    # unit tests (Vitest)
 docker compose -f dev.docker-compose.yml up --build
 ```
 
-Postgres applies `db/migrations/*.sql` itself on first boot (via
-`docker-entrypoint-initdb.d`) — no separate migration step needed for a
-fresh `docker compose up`. If you add a new migration file later without
-wiping the Postgres volume, run `npm run migrate` against the running
-container to apply just the new one, or `docker compose down -v` to
-reinitialize from scratch.
+The DB schema is locked as-is for now — no migration layer. Postgres
+applies `db/schema/schema.sql` itself on first boot (via
+`docker-entrypoint-initdb.d`), so a fresh `docker compose up` just works. If
+the schema ever needs to change, edit `schema.sql` directly and
+`docker compose down -v` to reinitialize.
 
 `bot-gateway` is the only service with working logic today — a minimal
 echo bot proving the webhook + secret-token verification path end to end.
