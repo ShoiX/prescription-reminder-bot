@@ -11,7 +11,9 @@
   "dependencies": {
     "@prescription-bot/shared-config": "^1.0.0",
     "@prescription-bot/shared-logger": "^1.0.0",
+    "exif-be-gone": "^1.5.0",
     "express": "^5.2.1",
+    "file-type": "^22.0.1",
     "node-telegram-bot-api": "^1.2.0"
   }
 }

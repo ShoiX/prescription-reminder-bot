@@ -13,6 +13,8 @@ export const DEFAULT_ALLOWLIST = new Set([
   'prescriptionId',
   'medicationId',
   'doseId',
+  'imageKey',
+  'sizeBytes',
   'status',
   'httpStatus',
   'route',
