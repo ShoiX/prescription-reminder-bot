@@ -4,13 +4,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-This repository is at the scaffolding stage. `backend/package.json` has no
-dependencies and no real scripts yet (`npm test` is a placeholder that exits
-1). `backend/Dockerfile` and `dev.docker-compose.yml` exist but are currently
-empty. There is no source code, no test suite, and no lint/build tooling
-configured yet — do not assume any of these exist without checking first.
-Once real tooling is added (package manager, linter, test runner), this file
-should be updated with the actual commands.
+The repository is an npm workspaces monorepo (`services/*` + `packages/*`,
+root `package.json`). Only `bot-gateway` has real business logic — a
+migrated echo-bot seed demonstrating the intended layering (see
+"Repository layout" below). `parser-worker`, `scheduler`, and `notifier`
+are scaffolded (`package.json` + a single TODO-marked `src/index.js`) but
+not yet implemented — don't assume they do anything without checking the
+TODO comment in each. `packages/shared-config` and `packages/shared-logger`
+are real; `shared-schemas`, `shared-db`, and `shared-messaging` are
+scaffolded (TODO-marked) pending the first service that actually needs
+each one implemented.
+
+- Test runner: Vitest. `npm test` from root runs every service's
+  `test/unit/` suite; `npm run test:integration` is the separate, slower
+  suite for `test/integration/` (real Postgres/RabbitMQ) once those exist.
+- DB migrations: plain numbered SQL files in `db/migrations/`, applied via
+  `npm run migrate` (or the `migrate` one-shot service in
+  `dev.docker-compose.yml`).
+- `dev.docker-compose.yml` orchestrates Postgres, RabbitMQ, the `migrate`
+  step, and all 4 services for local dev.
 
 ## What this project is
 
@@ -59,6 +71,49 @@ Key design decisions to preserve when extending this system:
   extraction, not multi-step reasoning; 27B's quantization for common GPU
   instances has unevaluated quality loss) — don't "upgrade" this without
   reopening that tradeoff.
+
+## Repository layout
+
+```
+prescription_bot/
+├── package.json              # workspaces: ["services/*", "packages/*"]
+├── vitest.config.js          # root test config, scans all services/packages
+├── dev.docker-compose.yml    # postgres, rabbitmq, migrate, + all 4 services
+├── db/migrations/            # plain numbered .sql files + run-migrations.js
+├── services/
+│   ├── bot-gateway/          # implemented (echo-bot seed)
+│   ├── parser-worker/        # scaffolded, not yet implemented
+│   ├── scheduler/            # scaffolded, not yet implemented
+│   └── notifier/             # scaffolded, not yet implemented
+└── packages/
+    ├── shared-config/        # implemented — env loading
+    ├── shared-logger/        # implemented — structured logger + redaction allowlist
+    ├── shared-schemas/       # scaffolded — Schedule + model-output Zod schemas
+    ├── shared-db/            # scaffolded — pg pool + base repository
+    └── shared-messaging/     # scaffolded — RabbitMQ connection/publish/consume
+```
+
+Every service follows the same internal layering; each layer only depends
+on the one below it:
+
+```
+src/index.js          composition root: load env, build dependencies, start
+  → transport/adapters   http/, telegram/, messaging/, sagemaker/ — framework code
+    → use-cases/         business logic, framework-agnostic
+      → repositories/    DB access, always scoped by user_id
+```
+
+`services/bot-gateway/src` is the working example of this layering
+(`app.js` assembles Express + routes, `http/webhook.route.js` is the
+transport adapter, `telegram/bot.js` wraps the Telegram SDK). When
+implementing `parser-worker`/`scheduler`/`notifier`, follow the same shape
+— each `src/index.js` TODO comment says which layers it needs (e.g.
+`sagemaker/` instead of `http/` for parser-worker's external boundary).
+
+Tests live in a service-local `test/unit/` (mocks everything, runs on every
+`npm test`) and `test/integration/` (real Postgres/RabbitMQ, run separately
+via `npm run test:integration`) — not colocated `*.test.js` — so the fast
+and slow suites stay trivially separable.
 
 ## Schedule JSON shape
 

@@ -1,0 +1,26 @@
+{
+  "name": "prescription-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --include \"services/*/test/integration/**/*.test.js\"",
+    "migrate": "node db/migrations/run-migrations.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "supertest": "^7.1.0",
+    "vitest": "^3.0.0"
+  },
+  "overrides": {
+    "rollup": "4.59.0"
+  }
+}

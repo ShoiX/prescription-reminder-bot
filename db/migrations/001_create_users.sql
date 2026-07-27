@@ -1,0 +1,6 @@
+CREATE TABLE users (
+  id BIGSERIAL PRIMARY KEY,
+  telegram_id BIGINT NOT NULL UNIQUE,
+  timezone TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

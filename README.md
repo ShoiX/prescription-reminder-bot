@@ -166,6 +166,44 @@ medication schedules, not an autonomous one.
 
 ## Getting started
 
-> Fill in as the codebase comes together.
+npm workspaces monorepo — `services/*` (the 4 services) and `packages/*`
+(shared code) are the workspaces, declared in the root `package.json`:
+
+```
+prescription_bot/
+├── package.json              # workspaces: ["services/*", "packages/*"]
+├── dev.docker-compose.yml    # postgres, rabbitmq, migrate, + all 4 services
+├── db/migrations/            # SQL migrations + run-migrations.js
+├── services/
+│   ├── bot-gateway/          # implemented (Telegram webhook + echo-bot seed)
+│   ├── parser-worker/        # scaffolded, not yet implemented
+│   ├── scheduler/            # scaffolded, not yet implemented
+│   └── notifier/             # scaffolded, not yet implemented
+└── packages/
+    ├── shared-config/        # env loading
+    ├── shared-logger/        # structured logger + redaction allowlist
+    ├── shared-schemas/       # Schedule + model-output validation (scaffolded)
+    ├── shared-db/            # Postgres access (scaffolded)
+    └── shared-messaging/     # RabbitMQ helpers (scaffolded)
+```
+
+See `CLAUDE.md`'s "Repository layout" section for the internal layering
+convention every service follows.
+
+Local development:
+
+```sh
+npm install                 # installs all workspaces
+cp services/bot-gateway/.env.example services/bot-gateway/.env
+# fill in TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, WEBHOOK_URL
+
+npm test                    # unit tests (Vitest)
+npm run migrate             # applies db/migrations against $DATABASE_URL
+docker compose -f dev.docker-compose.yml up --build
+```
+
+`bot-gateway` is the only service with working logic today — a minimal
+echo bot proving the webhook + secret-token verification path end to end.
+The other 3 services are scaffolded but not yet implemented.
 
 ---

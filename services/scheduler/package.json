@@ -1,0 +1,16 @@
+{
+  "name": "@prescription-bot/scheduler",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@prescription-bot/shared-config": "^1.0.0",
+    "@prescription-bot/shared-db": "^1.0.0",
+    "@prescription-bot/shared-logger": "^1.0.0",
+    "@prescription-bot/shared-messaging": "^1.0.0"
+  }
+}
