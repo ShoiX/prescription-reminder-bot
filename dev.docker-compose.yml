@@ -6,10 +6,8 @@ services:
       POSTGRES_PASSWORD: prescription_bot
       POSTGRES_DB: prescription_bot
     ports:
-      # No host port pinned — Docker assigns a random free one since 5432
-      # is already taken on the host. Find it with `docker compose -f
-      # dev.docker-compose.yml port postgres 5432`.
-      - "5432"
+      # 5432 and 5435 are both already taken on the host — pinned to 5436.
+      - "5436:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # Schema is locked as-is — no migration layer. Postgres applies
@@ -26,11 +24,9 @@ services:
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     ports:
-      # No host ports pinned — Docker assigns random free ones since 5672/
-      # 15672 are already taken on the host. Find them with `docker compose
-      # -f dev.docker-compose.yml port rabbitmq 5672` (or 15672).
-      - "5672"
-      - "15672"
+      # 5672/15672 are already taken on the host — pinned to 5675/15675.
+      - "5675:5672"
+      - "15675:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
