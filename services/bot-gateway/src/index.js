@@ -7,7 +7,7 @@ import { WEBHOOK_PATH } from './http/webhook.route.js';
 const env = loadEnv(['TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET']);
 const logger = createLogger('bot-gateway');
 
-const bot = createBot(env.TELEGRAM_BOT_TOKEN);
+const bot = createBot(env.TELEGRAM_BOT_TOKEN, logger);
 const app = createApp({ bot, webhookSecret: env.TELEGRAM_WEBHOOK_SECRET });
 
 const port = env.PORT || 5000;
