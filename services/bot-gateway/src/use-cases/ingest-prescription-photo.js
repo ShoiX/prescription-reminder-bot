@@ -1,4 +1,4 @@
-import { isMimeTypeAllowed, isSizeAllowed } from '../security/upload-guard.js';
+import { isMimeTypeAllowed, isSizeAllowed, sniffFileType } from '../security/upload-guard.js';
 import { stripExif } from '../image/strip-exif.js';
 import { storePrescriptionImage } from '../storage/prescription-image-store.js';
 import { publishPrescriptionUploaded } from '../messaging/publish-prescription-uploaded.js';
@@ -11,8 +11,8 @@ import { publishPrescriptionUploaded } from '../messaging/publish-prescription-u
 /**
  * Orchestrates ingesting a single prescription photo: rate limit, size
  * check, download, MIME sniff (real content, never a claimed type), EXIF
- * strip, then hand off to the (currently stubbed) store and publish
- * steps. Cheapest checks run first so an abusive or oversized request is
+ * strip, upload to S3, then hand off to the (currently stubbed) publish
+ * step. Cheapest checks run first so an abusive or oversized request is
  * rejected before any network download.
  * @param {{
  *   userId: number|string,
@@ -44,13 +44,14 @@ export async function ingestPrescriptionPhoto({ userId, photoSize, downloadPhoto
     return { ok: false, reason: 'too_large' };
   }
 
-  if (!(await isMimeTypeAllowed(buffer))) {
+  const fileType = await sniffFileType(buffer);
+  if (!isMimeTypeAllowed(fileType)) {
     return { ok: false, reason: 'invalid_type' };
   }
 
   try {
     const stripped = await stripExif(buffer);
-    const { imageKey } = await storePrescriptionImage({ userId, buffer: stripped, logger });
+    const { imageKey } = await storePrescriptionImage({ userId, buffer: stripped, fileType, logger });
     await publishPrescriptionUploaded({ userId, imageKey, logger });
     return { ok: true, imageKey };
   } catch (err) {

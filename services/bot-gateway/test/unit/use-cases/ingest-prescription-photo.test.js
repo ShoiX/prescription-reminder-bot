@@ -39,7 +39,11 @@ describe('ingestPrescriptionPhoto', () => {
 
     expect(result).toEqual({ ok: true, imageKey: 'prescriptions/42/fake.jpg' });
     expect(storePrescriptionImageMock).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 42, logger: params.logger }),
+      expect.objectContaining({
+        userId: 42,
+        logger: params.logger,
+        fileType: expect.objectContaining({ mime: 'image/jpeg', ext: 'jpg' }),
+      }),
     );
     expect(publishPrescriptionUploadedMock).toHaveBeenCalledWith({
       userId: 42,

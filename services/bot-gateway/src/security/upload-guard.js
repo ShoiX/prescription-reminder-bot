@@ -15,12 +15,22 @@ export function isSizeAllowed(sizeBytes) {
 }
 
 /**
- * Sniffs the buffer's real content type via magic bytes — never trusts a
- * client-claimed MIME type — and checks it against the allowlist.
+ * Sniffs a buffer's real content type via magic bytes — never trusts a
+ * client-claimed MIME type.
  * @param {Buffer} buffer - downloaded file bytes.
- * @returns {Promise<boolean>} true if the detected type is allowed.
+ * @returns {Promise<{ext: string, mime: string}|undefined>} the detected
+ *   type, or undefined if it couldn't be identified.
  */
-export async function isMimeTypeAllowed(buffer) {
-  const type = await fileTypeFromBuffer(buffer);
-  return type !== undefined && ALLOWED_MIME_TYPES.has(type.mime);
+export async function sniffFileType(buffer) {
+  return fileTypeFromBuffer(buffer);
+}
+
+/**
+ * Checks a sniffed file type against the MIME allowlist.
+ * @param {{ext: string, mime: string}|undefined} fileType - result of
+ *   sniffFileType, or undefined if the type couldn't be identified.
+ * @returns {boolean} true if the type is allowed.
+ */
+export function isMimeTypeAllowed(fileType) {
+  return fileType !== undefined && ALLOWED_MIME_TYPES.has(fileType.mime);
 }
