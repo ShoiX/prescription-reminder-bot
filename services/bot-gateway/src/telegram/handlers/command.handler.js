@@ -1,7 +1,9 @@
 import { getStartMessage } from '../commands/start.command.js';
+import { getHelpMessage } from '../commands/help.command.js';
 
 const COMMANDS = {
   '/start': getStartMessage,
+  '/help': getHelpMessage,
 };
 
 /**

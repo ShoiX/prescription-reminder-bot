@@ -10,6 +10,10 @@ describe('getCommandReply', () => {
     expect(getCommandReply('/start some args')).toContain('sample/portfolio project only');
   });
 
+  it('returns the help text for /help', () => {
+    expect(getCommandReply('/help')).toContain('How to use it');
+  });
+
   it('returns null for an unrecognized command', () => {
     expect(getCommandReply('/unknown')).toBeNull();
   });
