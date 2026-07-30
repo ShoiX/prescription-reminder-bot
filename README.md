@@ -23,8 +23,9 @@ Telegram photo
       ▼
 bot-gateway ──[prescription.uploaded]──► RabbitMQ ──► parser-worker
       ▲                                                    │
-      │                                        invokes SageMaker Async endpoint
-      │                                     (PaddleOCR-VL + MedGemma, one container)
+      │                              invokes SageMaker Async endpoint (paddleocr-vl)
+      │                              awaits SNS, then invokes SageMaker Async
+      │                              endpoint (medgemma) with that result
       │                                                    │
       └──[prescription.parsed]◄── RabbitMQ ◄────────────────┘
       (confirmation keyboard shown to user)
@@ -34,18 +35,18 @@ scheduler (ticker) ──[reminder.due]──► notifier ──► Telegram
 
 1. **bot-gateway** receives the photo via Telegram webhook, strips EXIF,
    stores it in S3, and publishes an event. It never talks to a model.
-2. **parser-worker** uploads the image to S3, invokes the SageMaker Async
-   endpoint, and waits for the result via the SNS success/failure topic.
-3. The endpoint runs **both** models in a single request:
+2. **parser-worker** uploads the image to S3, then chains two independent
+   SageMaker Async endpoints, waiting for each one's result via its own SNS
+   success/failure topic before invoking the next:
    - **PaddleOCR-VL** reads the photo and extracts raw sig text.
    - **MedGemma** structures that text into the `Schedule` JSON shape
      described below — or returns a `no_sig_found` / `unreadable` status
      if the image doesn't contain a parseable prescription.
-4. The bot shows the user a confirmation keyboard. **Nothing is saved as
+3. The bot shows the user a confirmation keyboard. **Nothing is saved as
    active until the user confirms.**
-5. **scheduler** materializes upcoming doses from confirmed medications and
+4. **scheduler** materializes upcoming doses from confirmed medications and
    claims due ones every 15 minutes.
-6. **notifier** sends the reminder message at the scheduled time.
+5. **notifier** sends the reminder message at the scheduled time.
 
 ---
 
@@ -56,20 +57,25 @@ scheduler (ticker) ──[reminder.due]──► notifier ──► Telegram
 | Runtime | Node.js |
 | Message bus | RabbitMQ (quorum queues, DLX + TTL retries) |
 | Database | PostgreSQL |
-| Model hosting | AWS SageMaker Async Inference (scale-to-zero), single container, models baked into the image |
+| Model hosting | AWS SageMaker Async Inference (scale-to-zero), two independent single-container endpoints |
 | Vision model | PaddleOCR-VL — reads the prescription photo |
 | Structuring model | MedGemma 4B — text → structured schedule |
 | Object storage | S3 (prescription images, Async I/O payloads) |
 
 ### Why these choices
 
-- **SageMaker Async, scale-to-zero, single endpoint for both models** — GPU
-  hosting only bills while the instance is running; `MinCapacity: 0` via
-  Application Auto Scaling drops it to zero between requests. One endpoint
-  instead of two avoids paying for two independent cold starts per request.
-  Cold-start latency (roughly 1–3 minutes with the models baked into the
-  image) is an accepted tradeoff for this project — not a production
-  latency target.
+- **SageMaker Async, scale-to-zero, two independent endpoints (one per
+  model)** — GPU hosting only bills while an instance is running;
+  `MinCapacity: 0` via Application Auto Scaling drops each endpoint to zero
+  independently. This is the third design tried: a shared two-container
+  endpoint was rejected outright by SageMaker (Async Inference doesn't
+  support multi-container models), and merging both models into one
+  container/process deployed but broke on the first real request (a real
+  CUDA conflict between the two models' GPU libraries sharing one
+  process). Two independent endpoints sidesteps both, at the accepted cost
+  of two cold starts per request (roughly 1–3 minutes each) instead of one
+  — not a production latency target for this project either way. See
+  `infra/sagemaker/README.md` for the full writeup.
 - **MedGemma 4B, not 27B** — sig structuring is shallow pattern extraction,
   not multi-step clinical reasoning. 4B is cheaper to host, faster to cold
   start, and the 27B variant's own docs note unevaluated quality loss under
@@ -110,10 +116,14 @@ covering the common outpatient dosing patterns:
 The structuring model returns one of three shapes:
 
 ```jsonc
-{ "status": "ok", "schedule": { ... } }
+{ "status": "ok", "medications": [{ "medicine": "...", "schedule": { ... } }, ...] }
 { "status": "no_sig_found", "reason": "..." }
 { "status": "unreadable", "reason": "..." }
 ```
+
+`medications` is an array — one prescription photo commonly lists more than
+one drug, each with its own name and schedule. A medication that can't be
+read confidently is left out of the array rather than guessed.
 
 Both non-`ok` statuses surface the same UX to the user: a prompt to retake
 or crop the photo. Nothing is guessed when the model isn't confident.
@@ -174,6 +184,7 @@ prescription_bot/
 ├── package.json              # workspaces: ["services/*", "packages/*"]
 ├── dev.docker-compose.yml    # postgres (self-initializing), rabbitmq, + all 4 services
 ├── db/schema/                # schema.sql — the whole DB schema, locked as-is
+├── infra/sagemaker/          # PaddleOCR-VL + MedGemma: 2 independent SageMaker Async endpoints, deploy script + container defs
 ├── services/
 │   ├── bot-gateway/          # implemented (Telegram webhook + echo-bot seed)
 │   ├── parser-worker/        # scaffolded, not yet implemented

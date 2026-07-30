@@ -1,0 +1,58 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EcrPull",
+      "Effect": "Allow",
+      "Action": ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"],
+      "Resource": [
+        "arn:aws:ecr:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:repository/paddleocr-vl",
+        "arn:aws:ecr:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:repository/medgemma"
+      ]
+    },
+    {
+      "Sid": "EcrAuth",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "AsyncListBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::S3_BUCKET_PLACEHOLDER"
+    },
+    {
+      "Sid": "AsyncObjects",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::S3_BUCKET_PLACEHOLDER/*"
+    },
+    {
+      "Sid": "SnsNotify",
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": [
+        "arn:aws:sns:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:paddleocr-vl-success",
+        "arn:aws:sns:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:paddleocr-vl-error",
+        "arn:aws:sns:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:medgemma-success",
+        "arn:aws:sns:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:medgemma-error"
+      ]
+    },
+    {
+      "Sid": "ContainerLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": [
+        "arn:aws:logs:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:log-group:/aws/sagemaker/Endpoints/prescription-bot-paddleocr-vl:*",
+        "arn:aws:logs:AWS_REGION_PLACEHOLDER:ACCOUNT_ID_PLACEHOLDER:log-group:/aws/sagemaker/Endpoints/prescription-bot-medgemma:*"
+      ]
+    },
+    {
+      "Sid": "EndpointMetrics",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricData",
+      "Resource": "*"
+    }
+  ]
+}

@@ -28,6 +28,25 @@ each one implemented.
   reinitialize — that's a deliberate decision, not a routine migration.
 - `dev.docker-compose.yml` orchestrates Postgres (self-initializing from
   `db/schema/schema.sql`), RabbitMQ, and all 4 services for local dev.
+- `infra/sagemaker/` defines **two independent** SageMaker Async endpoints,
+  one per model (`deploy_endpoint.py --model paddleocr-vl` /
+  `--model medgemma`, boto3), each a standalone single-container endpoint
+  with its own ECR image, SNS topics, and autoscaling. This is the third
+  design tried, after two others hit real, confirmed failures: a
+  two-container Serial pipeline behind one Async endpoint (rejected
+  outright — SageMaker's Async Inference endpoints reject multi-container
+  models, confirmed via a real deploy attempt), and both models merged into
+  one container/process (deployed and passed health checks, but failed on
+  the first real request — `paddlepaddle-gpu`'s internal worker-forking
+  inherits a broken CUDA context when `torch`/MedGemma already initialized
+  one in the same process, `CUDNN_STATUS_NOT_INITIALIZED`). Two independent
+  endpoints sidesteps both problems, at the accepted cost of two
+  independent cold starts per request instead of one. See
+  `infra/sagemaker/README.md` for the full writeup before proposing another
+  redesign here. `medgemma`'s endpoint has been confirmed working end to
+  end (a real `/invocations` call returned the correct envelope);
+  `paddleocr-vl` has only had its health check confirmed so far, and the
+  two haven't been chained together yet.
 
 ## What this project is
 
@@ -46,8 +65,9 @@ Event-driven services connected via RabbitMQ (full detail in `README.md`):
 ```
 Telegram photo → bot-gateway --[prescription.uploaded]--> RabbitMQ --> parser-worker
                                                                             │
-                                                     invokes SageMaker Async endpoint
-                                                  (PaddleOCR-VL + MedGemma, one container)
+                                                  invokes SageMaker Async endpoint (paddleocr-vl)
+                                                  awaits SNS, then invokes SageMaker Async
+                                                  endpoint (medgemma) with that result
                                                                             │
                  bot-gateway <--[prescription.parsed]-- RabbitMQ <---------┘
                  (shows confirmation keyboard to user)
@@ -57,14 +77,16 @@ scheduler (ticker) --[reminder.due]--> notifier --> Telegram
 
 - **bot-gateway** — Telegram webhook receiver. Strips EXIF, stores the image
   in S3, publishes an event. Never talks to a model directly.
-- **parser-worker** — uploads the image to S3, invokes the SageMaker Async
-  endpoint, and awaits the result via the SNS success/failure topic.
-- **SageMaker Async endpoint** — single container running two models per
-  request: PaddleOCR-VL (photo → raw sig text) then MedGemma 4B (text →
-  structured `Schedule` JSON, or a `no_sig_found`/`unreadable` status).
-  Scale-to-zero (`MinCapacity: 0`); cold start (~1–3 min) is an accepted
-  tradeoff, not a latency target. One endpoint hosts both models to avoid
-  paying for two independent cold starts.
+- **parser-worker** — uploads the image to S3, invokes the `paddleocr-vl`
+  SageMaker Async endpoint, awaits its SNS result, then invokes the
+  `medgemma` endpoint with that result as input, and awaits its SNS result.
+- **Two SageMaker Async endpoints**, one per model — `paddleocr-vl` (photo →
+  raw sig text) and `medgemma` (text → structured `Schedule` JSON, or a
+  `no_sig_found`/`unreadable` status). Each scale-to-zero (`MinCapacity: 0`)
+  independently; two cold starts per request (~1–3 min each) is an accepted
+  tradeoff, not a latency target. This is deliberately two endpoints, not
+  one — see `infra/sagemaker/README.md` for the two other designs that were
+  tried and hit real, confirmed failures before landing here.
 - **scheduler** — materializes upcoming doses from confirmed medications and
   claims due ones on a ticker (every 15 minutes).
 - **notifier** — sends the reminder message at the scheduled time.
@@ -85,6 +107,7 @@ prescription_bot/
 ├── vitest.config.js          # root test config, scans all services/packages
 ├── dev.docker-compose.yml    # postgres (self-initializing), rabbitmq, + all 4 services
 ├── db/schema/                # schema.sql — the whole DB schema, locked as-is
+├── infra/sagemaker/          # PaddleOCR-VL + MedGemma: 2 independent SageMaker Async endpoints, deploy script + container defs
 ├── services/
 │   ├── bot-gateway/          # implemented (echo-bot seed)
 │   ├── parser-worker/        # scaffolded, not yet implemented
@@ -132,10 +155,14 @@ resolved to UTC only at dose-materialization time. Never persist
 pre-resolved UTC in the schedule itself — that breaks under DST and travel.
 
 The structuring model's output envelope is one of:
-`{"status":"ok","schedule":{...}}`, `{"status":"no_sig_found","reason":...}`,
-`{"status":"unreadable","reason":...}`. Both non-`ok` statuses must surface
-the same UX: prompt the user to retake/crop the photo. Never guess a
-schedule when the model isn't confident.
+`{"status":"ok","medications":[{"medicine":...,"schedule":{...}},...]}`,
+`{"status":"no_sig_found","reason":...}`, `{"status":"unreadable","reason":...}`.
+`medications` is an array — one prescription commonly lists more than one
+drug (the `medications` DB table already models this via `prescription_id`
+being a one-to-many FK); a medication the model can't read confidently is
+left out of the array rather than guessed. Both non-`ok` statuses must
+surface the same UX: prompt the user to retake/crop the photo. Never guess
+a schedule when the model isn't confident.
 
 ## Database schema
 
