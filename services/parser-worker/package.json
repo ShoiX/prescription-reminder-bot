@@ -9,10 +9,16 @@
     "dev": "nodemon --watch src --watch ../../packages src/index.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.699.0",
+    "@aws-sdk/client-sagemaker-runtime": "^3.699.0",
+    "@aws-sdk/client-sqs": "^3.699.0",
     "@prescription-bot/shared-config": "^1.0.0",
     "@prescription-bot/shared-db": "^1.0.0",
     "@prescription-bot/shared-logger": "^1.0.0",
     "@prescription-bot/shared-messaging": "^1.0.0",
     "@prescription-bot/shared-schemas": "^1.0.0"
+  },
+  "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0"
   }
 }
