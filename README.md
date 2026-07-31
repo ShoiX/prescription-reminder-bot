@@ -4,10 +4,6 @@ A Telegram bot that reads photos of prescriptions (handwritten or printed),
 extracts the medication, instructions, and dosing schedule using self-hosted
 vision/language models, and reminds the user when it's time to take each dose.
 
-Built as a portfolio project to demonstrate: decoupled service architecture,
-clean/testable code, self-hosted model deployment with cost-aware
-infrastructure, and security-conscious handling of health-adjacent data.
-
 > **Not a medical device.** This is a personal-use demonstration project.
 > Telegram is not a HIPAA/DPA-compliant transport, and no output from this
 > system should be trusted without the user's own review — see
