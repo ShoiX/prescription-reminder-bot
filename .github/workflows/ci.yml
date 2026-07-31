@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# A newer push to the same branch makes the in-flight run irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Matches the services' Dockerfiles, not whatever is newest —
+          # CI should fail on what production will actually run.
+          node-version: 22
+          cache: npm
+
+      # Not `npm install`: ci installs exactly what package-lock.json
+      # pins and fails if the lockfile is out of sync with package.json.
+      - run: npm ci
+
+      - run: npm test
+
+      # No integration tests exist yet and the config passes with none,
+      # so this only asserts the script still resolves. Adding real ones
+      # means adding postgres and rabbitmq service containers here.
+      - run: npm run test:integration
+
+  build:
+    name: Build ${{ matrix.service }}
+    # Only the two services that are actually implemented. scheduler and
+    # notifier are still TODO stubs; building them would publish images
+    # that exit immediately.
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [bot-gateway, parser-worker]
+
+    # Never publish an image from a commit whose tests failed.
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # GHCR rejects uppercase path segments and this owner has one, so
+      # the repository name can't be used verbatim.
+      - name: Resolve image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.service }}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          # Automatically provisioned; no secret to configure.
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          # Repo root: the Dockerfiles COPY packages/ and package-lock.json
+          # as well as their own service directory.
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          # The sha tag is the one worth deploying — `latest` moves under
+          # you and makes "which build is running?" unanswerable.
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
