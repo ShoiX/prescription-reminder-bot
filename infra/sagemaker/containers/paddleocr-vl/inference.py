@@ -18,30 +18,93 @@ Contract:
 """
 
 import io
+import logging
+import os
 
 import numpy as np
+import paddle
 from flask import Flask, request, jsonify
 from paddleocr import PaddleOCRVL
 from PIL import Image
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("paddleocr-vl")
 
 app = Flask(__name__)
 
 _pipeline = None
 
 
+def _assert_gpu_available():
+    """Refuses to serve on CPU, and logs why the GPU is missing when it is.
+
+    The same guard as the medgemma container, for the same reason: paddle
+    falls back to CPU silently when CUDA isn't usable. That failure is
+    invisible — health checks pass, results are correct — and only shows up
+    as latency nobody is watching. On this model it is the difference
+    between seconds and a measured 423 seconds per page.
+
+    The most likely cause of a miss here is a CUDA/driver version mismatch
+    (a paddlepaddle-gpu wheel built against a newer CUDA than the host
+    driver), so the compiled-CUDA version is logged alongside the device
+    count to make that immediately diagnosable.
+    """
+    compiled_with_cuda = paddle.device.is_compiled_with_cuda()
+
+    try:
+        device_count = paddle.device.cuda.device_count() if compiled_with_cuda else 0
+        probe_error = None
+    except Exception as exc:  # noqa: BLE001 - the whole point is to report it
+        device_count = 0
+        probe_error = repr(exc)
+
+    device_name = None
+    if device_count:
+        try:
+            device_name = paddle.device.cuda.get_device_properties(0).name
+        except Exception as exc:  # noqa: BLE001
+            probe_error = repr(exc)
+
+    log.info(
+        "gpu check: paddle=%s compiled_with_cuda=%s cuda_version=%s devices=%s "
+        "name=%s probe_error=%s LD_LIBRARY_PATH=%s",
+        paddle.__version__,
+        compiled_with_cuda,
+        paddle.version.cuda(),
+        device_count,
+        device_name,
+        probe_error,
+        os.environ.get("LD_LIBRARY_PATH"),
+    )
+
+    if not compiled_with_cuda or device_count == 0:
+        raise RuntimeError(
+            "CUDA is not available - refusing to load PaddleOCR-VL on CPU. "
+            f"paddle={paddle.__version__} compiled_with_cuda={compiled_with_cuda} "
+            f"cuda_version={paddle.version.cuda()} devices={device_count} "
+            f"probe_error={probe_error}. Check that the paddlepaddle-gpu wheel's "
+            "CUDA version matches the host driver, and that the endpoint's "
+            "instance type is a GPU type."
+        )
+
+
 def _load_model():
     global _pipeline
     if _pipeline is None:
-        # device="cpu" deliberately — PaddleOCR-VL is much lighter than
-        # MedGemma, and running it on CPU (a plain ml.m5.* instance, not a
-        # GPU one — see deploy_endpoint.py) puts it on a separate service
-        # quota from MedGemma's ml.g5.xlarge, so the two endpoints don't
-        # contend for the same capped GPU-instance quota. Not related to
-        # the earlier CUDA-fork conflict that affected the old merged
-        # single-container design — this container never shared a process
-        # with torch/MedGemma in the first place, GPU would be equally safe
-        # here now; CPU is purely a quota/cost choice.
-        _pipeline = PaddleOCRVL(device="cpu")
+        _assert_gpu_available()
+
+        # device="gpu": PaddleOCR-VL is a 0.9B autoregressive
+        # vision-language model that generates markdown token by token, not
+        # a classic detect+recognise OCR pipeline. It was run on CPU
+        # originally on the assumption that "much lighter than MedGemma"
+        # meant light enough — measurement disagreed, at 423 seconds per
+        # page on 4 vCPUs.
+        #
+        # There is no CUDA conflict to worry about here: the one that
+        # killed the old merged single-container design was paddle and
+        # torch sharing a process, and this container has always been
+        # standalone.
+        _pipeline = PaddleOCRVL(device="gpu")
     return _pipeline
 
 

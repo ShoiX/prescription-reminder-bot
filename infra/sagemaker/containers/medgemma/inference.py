@@ -25,11 +25,16 @@ Contract:
 """
 
 import json
+import logging
+import os
 import re
 
 import torch
 from flask import Flask, request, jsonify
 from transformers import AutoModelForImageTextToText, AutoProcessor
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("medgemma")
 
 app = Flask(__name__)
 
@@ -94,6 +99,60 @@ _processor = None
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
+def _assert_gpu_available():
+    """Refuses to serve on CPU, and logs why the GPU is missing when it is.
+
+    This exists because of a real, expensive failure: the endpoint was
+    deployed on an instance type its region does not offer, came up
+    InService, passed health checks, and answered every request correctly —
+    on CPU, at roughly 22 minutes per inference instead of seconds, while
+    billing at GPU rates. Nothing in the logs said so. It took a CloudWatch
+    dashboard showing GPUUtilization flat at 0.0 to notice.
+
+    `torch.cuda.is_available()` is not enough on its own: it catches and
+    discards the underlying exception, so it tells you *that* there is no
+    GPU and never *why*. Calling `torch.cuda.init()` directly surfaces the
+    real error (driver mismatch, no device, broken CUDA libs), which is the
+    difference between a five-minute fix and another afternoon of guessing.
+
+    Raising here means the container fails its /ping health check and the
+    deploy visibly fails. A deploy that fails is obvious; one that quietly
+    runs hundreds of times slower is not.
+    """
+    try:
+        torch.cuda.init()
+        init_error = None
+    except Exception as exc:  # noqa: BLE001 - the whole point is to report it
+        init_error = repr(exc)
+
+    available = torch.cuda.is_available()
+    device_count = torch.cuda.device_count() if available else 0
+    device_name = torch.cuda.get_device_name(0) if device_count else None
+    capability = torch.cuda.get_device_capability(0) if device_count else None
+
+    log.info(
+        "gpu check: torch=%s cuda_build=%s available=%s devices=%s name=%s "
+        "capability=%s init_error=%s LD_LIBRARY_PATH=%s",
+        torch.__version__,
+        torch.version.cuda,
+        available,
+        device_count,
+        device_name,
+        capability,
+        init_error,
+        os.environ.get("LD_LIBRARY_PATH"),
+    )
+
+    if not available:
+        raise RuntimeError(
+            "CUDA is not available - refusing to load MedGemma on CPU. "
+            f"torch={torch.__version__} cuda_build={torch.version.cuda} "
+            f"init_error={init_error}. Check that the endpoint's instance "
+            "type is a GPU type actually offered in this region: a service "
+            "quota existing for a type does not mean the region has it."
+        )
+
+
 def _load_model():
     global _model, _processor
     # Check both, not just _model — confirmed from a real deploy failure:
@@ -102,10 +161,29 @@ def _load_model():
     # retrying on every subsequent call, permanently returning a None
     # _processor until the container restarts.
     if _model is None or _processor is None:
+        _assert_gpu_available()
+
         # google/medgemma-4b-it is a gated model on Hugging Face — HF_TOKEN
         # (with the Health AI Developer Foundation terms accepted for that
         # account) must be set in the container environment, see
         # deploy_endpoint.py / README.md.
+        #
+        # bfloat16, NOT float16 — even though this runs on ml.g4dn.2xlarge
+        # (T4, Turing cc 7.5) where bf16 is emulated rather than native.
+        #
+        # Confirmed from a real deploy: fp16 was tried first, on the
+        # reasoning that a pre-Ampere card should use the dtype it supports
+        # natively. The endpoint came up, the GPU was genuinely used (86%
+        # utilisation), inference took 62s — and the model returned text
+        # that wasn't valid JSON, so every request fell through to the
+        # "unreadable" fallback below. Gemma is trained in bf16 and is
+        # numerically unstable in fp16: the narrower exponent range
+        # produces garbage logits. Emulated-but-correct beats
+        # native-but-wrong.
+        #
+        # Roughly 8GB either way, comfortably inside the T4's 16GB. If this
+        # endpoint ever moves to an Ampere-or-newer card (A10G/L4), bf16
+        # becomes native and this gets faster for free — no code change.
         model_kwargs = dict(torch_dtype=torch.bfloat16, device_map="auto")
         _model = AutoModelForImageTextToText.from_pretrained(MODEL_ID, **model_kwargs)
         _processor = AutoProcessor.from_pretrained(MODEL_ID)

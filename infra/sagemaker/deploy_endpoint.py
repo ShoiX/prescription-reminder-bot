@@ -52,11 +52,19 @@ MODELS = {
         "endpoint_name_env": "PADDLEOCR_VL_ENDPOINT_NAME",
         "endpoint_name_default": "prescription-bot-paddleocr-vl",
         "instance_type_env": "PADDLEOCR_VL_INSTANCE_TYPE",
-        # CPU, not GPU — PaddleOCR-VL runs on CPU deliberately (see its
-        # inference.py), so it needs a plain compute instance, not a GPU
-        # one. Also puts it on a separate service quota from medgemma's
-        # ml.g5.xlarge, so the two don't contend for the same capped quota.
-        "instance_type_default": "ml.m5.xlarge",
+        # ml.g4dn.xlarge (T4) — one tier below medgemma's ml.g4dn.2xlarge,
+        # which has an identical GPU (same T4, same 16GB VRAM) and differs
+        # only in host CPU/RAM. PaddleOCR-VL is 0.9B (~2GB), so 16GB of
+        # system RAM is ample; medgemma's 4B keeps the larger tier for
+        # load-time headroom.
+        #
+        # The two tiers have separate service quotas (2 each), so both
+        # endpoints run on GPU without contending — which was the original
+        # reason this one was put on CPU. That choice cost a measured 423
+        # seconds per page: PaddleOCR-VL generates markdown token by token
+        # like any autoregressive model, and is not the ~1s detect+recognise
+        # pipeline the name suggests.
+        "instance_type_default": "ml.g4dn.xlarge",
         "sns_success_env": "SNS_PADDLEOCR_VL_SUCCESS_TOPIC_ARN",
         "sns_error_env": "SNS_PADDLEOCR_VL_ERROR_TOPIC_ARN",
         "needs_hf_token": False,
@@ -66,7 +74,23 @@ MODELS = {
         "endpoint_name_env": "MEDGEMMA_ENDPOINT_NAME",
         "endpoint_name_default": "prescription-bot-medgemma",
         "instance_type_env": "MEDGEMMA_INSTANCE_TYPE",
-        "instance_type_default": "ml.g5.xlarge",
+        # ml.g4dn.2xlarge (T4, Turing cc 7.5). Chosen over ml.g5.xlarge
+        # because g4dn is confirmed offered in ap-southeast-1 at the EC2
+        # level (`describe-instance-type-offerings`) while g5 is not — even
+        # though SageMaker's ml.* fleet is separate capacity and the g5
+        # endpoint did run. Being able to verify availability is worth more
+        # here than A10G's extra speed for a 4B model.
+        #
+        # Note for anyone reading the git history: an earlier version of
+        # this comment blamed g5's regional absence for the endpoint running
+        # on CPU. That was wrong. The real cause was an unpinned
+        # `pip install torch` resolving to a CUDA 13.0 build against a
+        # CUDA 12.6 driver, which made torch refuse the GPU on ANY instance
+        # type — see the cu126 index note in containers/medgemma/Dockerfile.
+        #
+        # T4 is pre-Ampere, so inference.py uses float16 rather than
+        # bfloat16 — see the dtype note there.
+        "instance_type_default": "ml.g4dn.2xlarge",
         "sns_success_env": "SNS_MEDGEMMA_SUCCESS_TOPIC_ARN",
         "sns_error_env": "SNS_MEDGEMMA_ERROR_TOPIC_ARN",
         "needs_hf_token": True,
