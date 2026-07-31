@@ -1,2 +1,7 @@
 node_modules/
-.env
+
+# Every .env variant, at any depth — .env.local, .env.production, and
+# services/*/.env all carry real credentials. The example files are the
+# only ones meant to be tracked.
+.env*
+!.env.example
