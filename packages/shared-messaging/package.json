@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.js",
   "dependencies": {
+    "@prescription-bot/shared-schemas": "1.0.0",
     "amqplib": "^0.10.4"
   }
 }

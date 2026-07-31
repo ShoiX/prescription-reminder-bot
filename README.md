@@ -187,15 +187,15 @@ prescription_bot/
 ├── infra/sagemaker/          # PaddleOCR-VL + MedGemma: 2 independent SageMaker Async endpoints, deploy script + container defs
 ├── services/
 │   ├── bot-gateway/          # implemented (Telegram webhook + echo-bot seed)
-│   ├── parser-worker/        # scaffolded, not yet implemented
+│   ├── parser-worker/        # implemented — chains both SageMaker hops
 │   ├── scheduler/            # scaffolded, not yet implemented
 │   └── notifier/             # scaffolded, not yet implemented
 └── packages/
     ├── shared-config/        # env loading
     ├── shared-logger/        # structured logger + redaction allowlist
-    ├── shared-schemas/       # Schedule + model-output validation (scaffolded)
-    ├── shared-db/            # Postgres access (scaffolded)
-    └── shared-messaging/     # RabbitMQ helpers (scaffolded)
+    ├── shared-schemas/       # Schedule, model-output, event + status validation
+    ├── shared-db/            # Postgres pool, transactions, base repository
+    └── shared-messaging/     # RabbitMQ topology, publisher, consumer
 ```
 
 See `CLAUDE.md`'s "Repository layout" section for the internal layering
@@ -218,8 +218,15 @@ applies `db/schema/schema.sql` itself on first boot (via
 the schema ever needs to change, edit `schema.sql` directly and
 `docker compose down -v` to reinitialize.
 
-`bot-gateway` is the only service with working logic today — a minimal
-echo bot proving the webhook + secret-token verification path end to end.
-The other 3 services are scaffolded but not yet implemented.
+`bot-gateway` and `parser-worker` are implemented: a photo is ingested,
+parsed through both SageMaker endpoints, and offered back to the user as a
+confirmation keyboard, and confirmed medications are persisted. `scheduler`
+and `notifier` are scaffolded but not yet implemented, so **no reminder is
+ever sent yet** — confirmed medications stop at the `medications` table.
+
+AWS resources beyond the two endpoints (the SQS results queue, its access
+policy, the SNS subscriptions, parser-worker's IAM policy, and the S3
+lifecycle rules) are documented in `infra/aws/README.md`; none of them are
+created by the SageMaker deploy script.
 
 ---

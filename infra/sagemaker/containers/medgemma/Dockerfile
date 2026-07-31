@@ -1,12 +1,23 @@
 # Matches the paddleocr-vl container's base for consistency; torch bundles
 # its own CUDA runtime via pip deps regardless, so this isn't as strict a
-# requirement here as it is for paddlepaddle-gpu. bfloat16 needs compute
-# capability >= 8.0 (Ampere+), matching the ml.g5.* instance type used in
-# deploy_endpoint.py.
+# requirement here as it is for paddlepaddle-gpu.
+#
+# Dtype note: this runs on ml.g4dn.2xlarge (T4, Turing, compute capability
+# 7.5), where bf16 is emulated rather than native — but inference.py still
+# uses bfloat16, because Gemma produces garbage in fp16. See the dtype
+# comment there; it was tried the other way round first and the model
+# returned unparseable JSON on every request.
 FROM nvidia/cuda:12.6.2-runtime-ubuntu22.04
 
+# gcc/g++/python3-dev are needed at RUNTIME, not just build time. Confirmed
+# from a real deploy failure: triton (PyTorch's GPU kernel compiler)
+# JIT-compiles CUDA kernels on the first inference and shells out to a C
+# compiler to do it, failing with "RuntimeError: Failed to find C compiler"
+# on a *-runtime base image. The model loads fine and /ping passes — the
+# error only surfaces on the first real request, and only on GPU, since the
+# CPU path never reaches triton at all.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip \
+    python3 python3-pip python3-dev gcc g++ \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/program
@@ -19,10 +30,27 @@ WORKDIR /opt/program
 # model's combined processor), and errors with "Missing optional
 # dependencies: torchvision, Pillow" without one of the two installed.
 # Pillow is the lighter of the two documented options.
-# TODO: pin torch/transformers versions too once this has been run
-# end-to-end.
+# TODO: pin the transformers version once this has been run end-to-end.
+# torch's CUDA variant is now constrained via the index URL below, which
+# was the part that actually mattered.
+
+# torch MUST come from the cu126 index, not plain PyPI. Confirmed from a
+# real deploy failure: unpinned `pip install torch` resolved to
+# 2.13.0+cu130 (built against CUDA 13.0), while SageMaker's GPU hosts run a
+# CUDA 12.6 driver (reported as "found version 12060"). torch then refuses
+# the GPU entirely -- `torch.cuda.is_available()` returns False with
+# "The NVIDIA driver on your system is too old" -- and `device_map="auto"`
+# silently places the model on CPU. The endpoint still passes health checks
+# and returns correct results, at roughly 22 minutes per inference instead
+# of seconds, while billing at GPU rates.
+#
+# The index URL is the fix, not a version pin: it guarantees a CUDA 12.x
+# build regardless of which torch release is current. Deliberately left
+# unpinned so this keeps resolving as the cu126 index moves forward; pin an
+# exact version here if reproducible builds matter more than that.
+RUN pip3 install --no-cache-dir --index-url https://download.pytorch.org/whl/cu126 torch
+
 RUN pip3 install --no-cache-dir \
-    torch \
     "transformers>=4.50.0" \
     accelerate \
     pillow \

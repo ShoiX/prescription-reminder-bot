@@ -1,2 +1,3 @@
-// TODO: re-export createPool from ./pool.js and the base repository
-// helper from ./base-repository.js once implemented.
+export { createPool } from './pool.js';
+export { withTransaction } from './transaction.js';
+export { createBaseRepository } from './base-repository.js';

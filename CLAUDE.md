@@ -5,19 +5,44 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project state
 
 The repository is an npm workspaces monorepo (`services/*` + `packages/*`,
-root `package.json`). Only `bot-gateway` has real business logic — a
-migrated echo-bot seed demonstrating the intended layering (see
-"Repository layout" below). `parser-worker`, `scheduler`, and `notifier`
-are scaffolded (`package.json` + a single TODO-marked `src/index.js`) but
-not yet implemented — don't assume they do anything without checking the
-TODO comment in each. `packages/shared-config` and `packages/shared-logger`
-are real; `shared-schemas`, `shared-db`, and `shared-messaging` are
-scaffolded (TODO-marked) pending the first service that actually needs
-each one implemented.
+root `package.json`). The parse pipeline is implemented end to end:
+`bot-gateway` (ingest, confirmation keyboard, `/delete_my_data`) and
+`parser-worker` (both SageMaker hops), plus all five shared packages.
+`scheduler` and `notifier` are still scaffolded (`package.json` + a single
+TODO-marked `src/index.js`) — don't assume they do anything without
+checking the TODO comment in each. No reminder is ever sent yet: confirmed
+medications land in the `medications` table and stop there, because nothing
+materializes `doses`.
+
+The pipeline's own contracts, all defined in shared packages rather than
+per service:
+- **Event topology** — `packages/shared-messaging/src/topology.js` is the
+  single source of truth for exchange, queue, and routing-key names. Four
+  exchanges (`prescription.events` topic, plus `retry`/`requeue`/`dead`
+  direct), and a three-queue triplet per consumer. Retries are counted
+  explicitly by the consumer helper via an `x-retry-count` header, *not*
+  from `x-death` — quorum queues make that version-dependent.
+- **Event payloads** — `packages/shared-schemas/src/events/`. Both events
+  are pointers, not payloads: they name a row and carry no extracted text,
+  so medical content never enters RabbitMQ or its dead-letter queues.
+- **`prescriptions.status` state machine** —
+  `packages/shared-schemas/src/prescription-status.js`. Every transition is
+  a conditional update (`WHERE id = $1 AND status = $2`, check the returned
+  row); that single primitive is the whole idempotency story for
+  at-least-once delivery on both RabbitMQ and SQS. A `null` return means
+  "someone already did this", not an error.
+- **Correlation** — the prescription id is encoded into the SageMaker
+  `InferenceId` (`rx-<id>-ocr` / `rx-<id>-sig`), so a result arriving
+  minutes later in a different process needs no lookup table.
 
 - Test runner: Vitest. `npm test` from root runs every service's
-  `test/unit/` suite; `npm run test:integration` is the separate, slower
-  suite for `test/integration/` (real Postgres/RabbitMQ) once those exist.
+  `test/unit/` suite and every package's `test/`;
+  `npm run test:integration` uses the separate
+  `vitest.integration.config.js` for `test/integration/` (real
+  Postgres/RabbitMQ). That has to be a separate config, not an `--include`
+  flag: vitest applies `exclude` after `include` regardless of origin, so
+  the root config's `test/integration` exclusion would win. No integration
+  tests exist yet; the script passes with none.
 - DB schema is locked as-is for now — no migration layer. The full schema
   lives in one file, `db/schema/schema.sql`. In `dev.docker-compose.yml`,
   Postgres applies it itself on first boot via `docker-entrypoint-initdb.d`
@@ -43,10 +68,11 @@ each one implemented.
   endpoints sidesteps both problems, at the accepted cost of two
   independent cold starts per request instead of one. See
   `infra/sagemaker/README.md` for the full writeup before proposing another
-  redesign here. `medgemma`'s endpoint has been confirmed working end to
-  end (a real `/invocations` call returned the correct envelope);
-  `paddleocr-vl` has only had its health check confirmed so far, and the
-  two haven't been chained together yet.
+  redesign here. Both endpoints are confirmed working. AWS resources
+  outside SageMaker — the SQS results queue, its access policy, the SNS
+  subscriptions, parser-worker's IAM policy, and the S3 lifecycle rules —
+  are documented in `infra/aws/README.md`; `deploy_endpoint.py` creates
+  none of them.
 
 ## What this project is
 
@@ -77,9 +103,14 @@ scheduler (ticker) --[reminder.due]--> notifier --> Telegram
 
 - **bot-gateway** — Telegram webhook receiver. Strips EXIF, stores the image
   in S3, publishes an event. Never talks to a model directly.
-- **parser-worker** — uploads the image to S3, invokes the `paddleocr-vl`
-  SageMaker Async endpoint, awaits its SNS result, then invokes the
-  `medgemma` endpoint with that result as input, and awaits its SNS result.
+- **parser-worker** — server-side-copies the image into the SageMaker async
+  bucket (the model execution role cannot read the image bucket, and
+  widening it would give both containers access to every user's photos),
+  invokes `paddleocr-vl`, then feeds that hop's own output S3 URI straight
+  through as `medgemma`'s input — the two content types line up, so the
+  extracted text never passes through this process. Results arrive via all
+  four SNS topics fanning into one SQS queue, drained on a 5-minute ticker
+  that also fails prescriptions whose result never came back.
 - **Two SageMaker Async endpoints**, one per model — `paddleocr-vl` (photo →
   raw sig text) and `medgemma` (text → structured `Schedule` JSON, or a
   `no_sig_found`/`unreadable` status). Each scale-to-zero (`MinCapacity: 0`)
@@ -108,17 +139,18 @@ prescription_bot/
 ├── dev.docker-compose.yml    # postgres (self-initializing), rabbitmq, + all 4 services
 ├── db/schema/                # schema.sql — the whole DB schema, locked as-is
 ├── infra/sagemaker/          # PaddleOCR-VL + MedGemma: 2 independent SageMaker Async endpoints, deploy script + container defs
+├── infra/aws/               # SQS results queue, queue policy, SNS subscriptions, parser-worker IAM, S3 lifecycle
 ├── services/
 │   ├── bot-gateway/          # implemented (echo-bot seed)
-│   ├── parser-worker/        # scaffolded, not yet implemented
+│   ├── parser-worker/        # implemented — chains both SageMaker hops
 │   ├── scheduler/            # scaffolded, not yet implemented
 │   └── notifier/             # scaffolded, not yet implemented
 └── packages/
     ├── shared-config/        # implemented — env loading
     ├── shared-logger/        # implemented — structured logger + redaction allowlist
-    ├── shared-schemas/       # scaffolded — Schedule + model-output Zod schemas
-    ├── shared-db/            # scaffolded — pg pool + base repository
-    └── shared-messaging/     # scaffolded — RabbitMQ connection/publish/consume
+    ├── shared-schemas/       # implemented — Schedule, model-output, event + status schemas
+    ├── shared-db/            # implemented — pg pool, withTransaction, base repository
+    └── shared-messaging/     # implemented — topology, connection, publisher, consumer
 ```
 
 Every service follows the same internal layering; each layer only depends

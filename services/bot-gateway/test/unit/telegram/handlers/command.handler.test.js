@@ -1,20 +1,55 @@
-import { describe, expect, it } from 'vitest';
-import { getCommandReply } from '../../../../src/telegram/handlers/command.handler.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCommandReply, handleCommandMessage } from '../../../../src/telegram/handlers/command.handler.js';
 
 describe('getCommandReply', () => {
-  it('returns the disclaimer for /start', () => {
+  it('returns the /start reply', () => {
     expect(getCommandReply('/start')).toContain('sample/portfolio project only');
   });
 
-  it('handles /start followed by extra text/args', () => {
-    expect(getCommandReply('/start some args')).toContain('sample/portfolio project only');
-  });
-
-  it('returns the help text for /help', () => {
+  it('returns the /help reply', () => {
     expect(getCommandReply('/help')).toContain('How to use it');
   });
 
+  it('ignores arguments after the command', () => {
+    expect(getCommandReply('/start deep-link-payload')).toContain('sample/portfolio project only');
+  });
+
   it('returns null for an unrecognized command', () => {
-    expect(getCommandReply('/unknown')).toBeNull();
+    expect(getCommandReply('/nope')).toBeNull();
+  });
+});
+
+describe('handleCommandMessage', () => {
+  let bot;
+  let deps;
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+  beforeEach(() => {
+    bot = { sendMessage: vi.fn().mockResolvedValue(undefined) };
+    deps = { users: { ensure: vi.fn().mockResolvedValue({ id: '42' }) } };
+  });
+
+  it('creates the user row on /start', async () => {
+    await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: '/start' }, logger, deps });
+
+    expect(deps.users.ensure).toHaveBeenCalledWith({ telegramId: '99', timezone: 'Asia/Manila' });
+  });
+
+  it('does not create a user row for other text', async () => {
+    await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: 'hello' }, logger, deps });
+
+    expect(deps.users.ensure).not.toHaveBeenCalled();
+  });
+
+  it('nudges the user toward sending a photo when the text is not a command', async () => {
+    await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: 'hello' }, logger, deps });
+
+    expect(bot.sendMessage).toHaveBeenCalledWith(7, 'Send me a photo of your prescription to get started.');
+  });
+
+  it('falls back to the hint for an unrecognized command', async () => {
+    await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: '/nope' }, logger, deps });
+
+    expect(bot.sendMessage).toHaveBeenCalledWith(7, 'Send me a photo of your prescription to get started.');
   });
 });

@@ -1,4 +1,9 @@
 import { ingestPrescriptionPhoto } from '../../use-cases/ingest-prescription-photo.js';
+import { reply } from '../reply.js';
+
+const ACCEPTED_MESSAGE =
+  "Got your prescription photo — I'm reading it now. This can take up to 15 minutes " +
+  "while the models warm up, and I'll message you when there's something to confirm.";
 
 const REJECTION_MESSAGES = {
   rate_limited: "You're sending photos too quickly — please wait a moment and try again.",
@@ -7,27 +12,24 @@ const REJECTION_MESSAGES = {
   processing_failed: 'Sorry, something went wrong processing that image. Please try again.',
 };
 
-async function reply(bot, chatId, text, logger) {
-  await bot.sendMessage(chatId, text).catch((err) => {
-    logger.error('send_message_failed', { chatId, errorMessage: err.message });
-  });
-}
-
 /**
  * Handles an incoming Telegram photo message: downloads the largest
  * PhotoSize via the bot, runs it through the ingest use-case, and replies
- * with either a processing acknowledgement or a specific rejection reason.
- * @param {{
- *   bot: import('node-telegram-bot-api'),
- *   msg: object,
- *   rateLimiter: {isAllowed: (key: string) => boolean},
- *   logger: {info: Function, warn: Function, error: Function},
- * }} params
+ * with either an acknowledgement or a specific rejection reason.
+ *
+ * The download is a closure rather than something the use-case does
+ * itself, which keeps the use-case free of the Telegram SDK and testable
+ * without it.
+ * @param {object} params
+ * @param {import('node-telegram-bot-api')} params.bot
+ * @param {object} params.msg
+ * @param {{isAllowed: (key: string) => boolean}} params.rateLimiter
+ * @param {{info: Function, warn: Function, error: Function}} params.logger
+ * @param {object} params.deps - users, prescriptions, imageStore, publisher.
  * @returns {Promise<void>}
  */
-export async function handlePhotoMessage({ bot, msg, rateLimiter, logger }) {
+export async function handlePhotoMessage({ bot, msg, rateLimiter, logger, deps }) {
   const photoSize = msg.photo[msg.photo.length - 1];
-  const userId = msg.from.id;
 
   const downloadPhoto = async (fileId) => {
     const fileLink = await bot.getFileLink(fileId);
@@ -38,13 +40,17 @@ export async function handlePhotoMessage({ bot, msg, rateLimiter, logger }) {
     return Buffer.from(await response.arrayBuffer());
   };
 
-  const result = await ingestPrescriptionPhoto({ userId, photoSize, downloadPhoto, rateLimiter, logger });
+  const result = await ingestPrescriptionPhoto({
+    telegramId: String(msg.from.id),
+    photoSize,
+    downloadPhoto,
+    rateLimiter,
+    logger,
+    deps,
+  });
 
-  const replyText = result.ok
-    ? "Got your prescription photo! I'm processing it now — I'll message you when it's ready to confirm."
-    : REJECTION_MESSAGES[result.reason];
-
-  await reply(bot, msg.chat.id, replyText, logger);
+  const text = result.ok ? ACCEPTED_MESSAGE : REJECTION_MESSAGES[result.reason];
+  await reply({ bot, chatId: msg.chat.id, text, logger });
 }
 
 /**
@@ -56,5 +62,10 @@ export async function handlePhotoMessage({ bot, msg, rateLimiter, logger }) {
  * @returns {Promise<void>}
  */
 export async function handleDocumentMessage({ bot, msg, logger }) {
-  await reply(bot, msg.chat.id, 'Please send your prescription as a photo (not a file) so I can process it.', logger);
+  await reply({
+    bot,
+    chatId: msg.chat.id,
+    text: 'Please send your prescription as a photo (not a file) so I can process it.',
+    logger,
+  });
 }

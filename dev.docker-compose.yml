@@ -58,6 +58,11 @@ services:
     build:
       context: .
       dockerfile: services/parser-worker/dev.Dockerfile
+    env_file:
+      # AWS credentials, bucket names, endpoint names, and the SQS/SNS
+      # ARNs. Kept in a gitignored file rather than inline here, the same
+      # way bot-gateway does it.
+      - services/parser-worker/.env
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq

@@ -6,7 +6,9 @@ vi.mock('../../../../src/use-cases/ingest-prescription-photo.js', () => ({
   ingestPrescriptionPhoto: ingestPrescriptionPhotoMock,
 }));
 
-const { handleDocumentMessage, handlePhotoMessage } = await import('../../../../src/telegram/handlers/photo.handler.js');
+const { handleDocumentMessage, handlePhotoMessage } = await import(
+  '../../../../src/telegram/handlers/photo.handler.js'
+);
 
 function buildBot(overrides = {}) {
   return {
@@ -18,23 +20,40 @@ function buildBot(overrides = {}) {
 
 describe('handlePhotoMessage', () => {
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const msg = { chat: { id: 7 }, from: { id: 99 }, photo: [{ file_id: 'small' }, { file_id: 'large', file_size: 500 }] };
+  const deps = { users: {}, prescriptions: {}, imageStore: {}, publisher: {} };
+  const msg = {
+    chat: { id: 7 },
+    from: { id: 99 },
+    photo: [{ file_id: 'small' }, { file_id: 'large', file_size: 500 }],
+  };
 
   beforeEach(() => {
     ingestPrescriptionPhotoMock.mockReset();
     logger.error.mockClear();
   });
 
-  it('replies with a processing acknowledgement on success', async () => {
-    ingestPrescriptionPhotoMock.mockResolvedValue({ ok: true, imageKey: 'prescriptions/99/x.jpg' });
+  it('picks the largest PhotoSize and passes the Telegram id as a string', async () => {
+    ingestPrescriptionPhotoMock.mockResolvedValue({ ok: true, prescriptionId: '123' });
     const bot = buildBot();
 
-    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger });
+    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger, deps });
 
     expect(ingestPrescriptionPhotoMock).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 99, photoSize: { file_id: 'large', file_size: 500 } }),
+      expect.objectContaining({
+        telegramId: '99',
+        photoSize: { file_id: 'large', file_size: 500 },
+        deps,
+      }),
     );
-    expect(bot.sendMessage).toHaveBeenCalledWith(7, expect.stringContaining('processing it now'));
+  });
+
+  it('sets the user’s expectations about how long parsing takes', async () => {
+    ingestPrescriptionPhotoMock.mockResolvedValue({ ok: true, prescriptionId: '123' });
+    const bot = buildBot();
+
+    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger, deps });
+
+    expect(bot.sendMessage).toHaveBeenCalledWith(7, expect.stringContaining('up to 15 minutes'));
   });
 
   it.each([
@@ -46,18 +65,21 @@ describe('handlePhotoMessage', () => {
     ingestPrescriptionPhotoMock.mockResolvedValue({ ok: false, reason });
     const bot = buildBot();
 
-    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger });
+    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger, deps });
 
     expect(bot.sendMessage).toHaveBeenCalledWith(7, expect.stringContaining(expectedSubstring));
   });
 
   it('logs instead of throwing when the reply itself fails to send', async () => {
-    ingestPrescriptionPhotoMock.mockResolvedValue({ ok: true, imageKey: 'prescriptions/99/x.jpg' });
+    ingestPrescriptionPhotoMock.mockResolvedValue({ ok: true, prescriptionId: '123' });
     const bot = buildBot({ sendMessage: vi.fn().mockRejectedValue(new Error('blocked')) });
 
-    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger });
+    await handlePhotoMessage({ bot, msg, rateLimiter: { isAllowed: () => true }, logger, deps });
 
-    expect(logger.error).toHaveBeenCalledWith('send_message_failed', expect.objectContaining({ chatId: 7 }));
+    expect(logger.error).toHaveBeenCalledWith(
+      'send_message_failed',
+      expect.objectContaining({ chatId: 7 }),
+    );
   });
 });
 
