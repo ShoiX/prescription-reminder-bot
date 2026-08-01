@@ -59,6 +59,8 @@ export const DEFAULT_ALLOWLIST = new Set([
   'callbackAction',
   // A count is a cardinality, not content.
   'medicationCount',
+  'materialized',
+  'reminded',
 ]);
 
 /**

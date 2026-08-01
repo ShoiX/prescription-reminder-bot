@@ -99,6 +99,33 @@ describe('materializing', () => {
   });
 });
 
+describe('heartbeat', () => {
+  it('logs every tick, including the quiet ones', async () => {
+    // Most ticks find nothing: the window is already materialized and no
+    // dose is due. Suppressing those makes a healthy scheduler look
+    // identical to a wedged one in the logs.
+    logger.info.mockClear();
+
+    const result = await run();
+
+    expect(result).toEqual({ materialized: 0, reminded: 0 });
+    expect(logger.info).toHaveBeenCalledWith('tick_completed', { materialized: 0, reminded: 0 });
+  });
+
+  it('reports the real counts when work happened', async () => {
+    doses.findActive = paged([medication('1', ongoing)]);
+    doses.materialize.mockResolvedValue(14);
+    doses.claimDue.mockResolvedValue([
+      { dose_id: '1', medication_id: '1', prescription_id: '5', user_id: '2', telegram_id: '99' },
+    ]);
+    logger.info.mockClear();
+
+    await run();
+
+    expect(logger.info).toHaveBeenCalledWith('tick_completed', { materialized: 14, reminded: 1 });
+  });
+});
+
 describe('reminding', () => {
   const claimed = {
     dose_id: '9',

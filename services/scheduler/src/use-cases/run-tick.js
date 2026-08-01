@@ -110,9 +110,12 @@ export function createRunTick({
     const materialized = await materializeAll();
     const reminded = await remindAll();
 
-    if (materialized > 0 || reminded > 0) {
-      logger.info('tick_completed', { materialized, reminded });
-    }
+    // Logged unconditionally, including the zeroes. Most ticks find nothing
+    // to do — the window is already materialized and no dose is due — so
+    // suppressing quiet ticks makes a healthy scheduler indistinguishable
+    // from a wedged one, and at a 15-minute interval the next real line can
+    // be hours away. 96 lines a day is a cheap heartbeat.
+    logger.info('tick_completed', { materialized, reminded });
 
     return { materialized, reminded };
   };
