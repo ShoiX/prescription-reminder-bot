@@ -1,7 +1,6 @@
 import { withTransaction } from '@prescription-bot/shared-db';
 
-const STOPPED_MESSAGE = (medicine) =>
-  `🛑 Stopped reminders for ${medicine}. Your history is kept — send a new photo any time.`;
+const STOPPED_MESSAGE = (medicine) => `🛑 Stopped reminders for ${medicine}.`;
 
 /**
  * Builds the handler for the stop button on a reminder.
