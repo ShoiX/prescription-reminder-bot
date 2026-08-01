@@ -184,8 +184,8 @@ prescription_bot/
 ├── services/
 │   ├── bot-gateway/          # implemented (Telegram webhook + echo-bot seed)
 │   ├── parser-worker/        # implemented — chains both SageMaker hops
-│   ├── scheduler/            # scaffolded, not yet implemented
-│   └── notifier/             # scaffolded, not yet implemented
+│   ├── scheduler/            # implemented — materializes and claims doses
+│   └── notifier/             # implemented — sends the reminder + stop button
 └── packages/
     ├── shared-config/        # env loading
     ├── shared-logger/        # structured logger + redaction allowlist
@@ -214,11 +214,16 @@ applies `db/schema/schema.sql` itself on first boot (via
 the schema ever needs to change, edit `schema.sql` directly and
 `docker compose down -v` to reinitialize.
 
-`bot-gateway` and `parser-worker` are implemented: a photo is ingested,
-parsed through both SageMaker endpoints, and offered back to the user as a
-confirmation keyboard, and confirmed medications are persisted. `scheduler`
-and `notifier` are scaffolded but not yet implemented, so **no reminder is
-ever sent yet** — confirmed medications stop at the `medications` table.
+All four services are implemented. A photo is ingested, parsed through both
+SageMaker endpoints, and offered back as a confirmation keyboard; confirmed
+medications are persisted, materialized into `doses`, and delivered as
+Telegram reminders every 15 minutes.
+
+Every reminder carries a button that stops that medication — which is what
+makes open-ended (`ongoing`) prescriptions safe to remind about
+indefinitely. A medication whose duration the model could not read produces
+no reminders at all: unknown is not the same as open-ended, and guessing a
+course length is not something this system does.
 
 AWS resources beyond the two endpoints (the SQS results queue, its access
 policy, the SNS subscriptions, parser-worker's IAM policy, and the S3

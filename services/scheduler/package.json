@@ -12,6 +12,7 @@
     "@prescription-bot/shared-config": "^1.0.0",
     "@prescription-bot/shared-db": "^1.0.0",
     "@prescription-bot/shared-logger": "^1.0.0",
-    "@prescription-bot/shared-messaging": "^1.0.0"
+    "@prescription-bot/shared-messaging": "^1.0.0",
+    "@prescription-bot/shared-schemas": "^1.0.0"
   }
 }

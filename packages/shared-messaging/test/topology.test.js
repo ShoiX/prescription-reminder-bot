@@ -80,6 +80,17 @@ describe('assertTopology', () => {
     expect(channel.bindQueue).toHaveBeenCalledWith(queue, EXCHANGES.REQUEUE, queue);
   });
 
+  it('binds the notifier queue to reminder.due', async () => {
+    const channel = fakeChannel();
+    await assertTopology(channel);
+
+    expect(channel.bindQueue).toHaveBeenCalledWith(
+      QUEUES.NOTIFIER_REMINDER_DUE,
+      EXCHANGES.EVENTS,
+      ROUTING_KEYS.REMINDER_DUE,
+    );
+  });
+
   it('routes retries by queue name, not by routing key', async () => {
     const channel = fakeChannel();
     await assertTopology(channel);
@@ -101,6 +112,9 @@ describe('assertTopology', () => {
       QUEUES.BOT_GATEWAY_PRESCRIPTION_PARSED,
       retryQueueFor(QUEUES.BOT_GATEWAY_PRESCRIPTION_PARSED),
       deadQueueFor(QUEUES.BOT_GATEWAY_PRESCRIPTION_PARSED),
+      QUEUES.NOTIFIER_REMINDER_DUE,
+      retryQueueFor(QUEUES.NOTIFIER_REMINDER_DUE),
+      deadQueueFor(QUEUES.NOTIFIER_REMINDER_DUE),
     ]);
   });
 });

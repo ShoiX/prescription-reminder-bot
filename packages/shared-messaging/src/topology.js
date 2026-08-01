@@ -36,6 +36,7 @@ export const DELIVERY_LIMIT = 10;
 export const QUEUES = Object.freeze({
   PARSER_WORKER_PRESCRIPTION_UPLOADED: 'parser-worker.prescription-uploaded',
   BOT_GATEWAY_PRESCRIPTION_PARSED: 'bot-gateway.prescription-parsed',
+  NOTIFIER_REMINDER_DUE: 'notifier.reminder-due',
 });
 
 /**
@@ -69,6 +70,10 @@ const CONSUMERS = Object.freeze([
   {
     queue: QUEUES.BOT_GATEWAY_PRESCRIPTION_PARSED,
     routingKey: ROUTING_KEYS.PRESCRIPTION_PARSED,
+  },
+  {
+    queue: QUEUES.NOTIFIER_REMINDER_DUE,
+    routingKey: ROUTING_KEYS.REMINDER_DUE,
   },
 ]);
 

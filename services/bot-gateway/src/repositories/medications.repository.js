@@ -52,6 +52,53 @@ export function createMedicationsRepository({ pool }) {
   };
 
   /**
+   * Stops reminders for one of a user's medications.
+   *
+   * `AND user_id = $2` is the authorization check — the medication id
+   * arrives in callback data and proves nothing about ownership — and
+   * `AND active` makes a second tap a no-op. One statement doing both, as
+   * everywhere else in this codebase.
+   *
+   * Only *future pending* doses are deleted. Doses already sent are the
+   * user's history, and a dose whose time has arrived may already be in
+   * flight to the notifier — deleting it would leave a reminder naming a
+   * row that no longer exists. Restricting to `scheduled_at > now()` also
+   * makes this disjoint from the scheduler's claim query, which only ever
+   * touches `scheduled_at <= now()`, so the two can never race.
+   * @param {object} params
+   * @param {string} params.medicationId
+   * @param {string} params.userId
+   * @param {import('pg').PoolClient} params.client - both statements must
+   *   commit together, or a crash between them leaves doses queued for a
+   *   medication nothing will ever materialize again.
+   * @returns {Promise<{medicine: string}|null>} null if it isn't theirs or
+   *   was already stopped.
+   */
+  const stop = async ({ medicationId, userId, client }) => {
+    const stopped = await base.conditionalUpdate({
+      id: medicationId,
+      userId,
+      where: { active: true },
+      set: { active: false },
+      returning: ['id', 'medicine'],
+      client,
+    });
+
+    if (!stopped) {
+      return null;
+    }
+
+    await base.query(
+      `DELETE FROM doses
+        WHERE medication_id = $1 AND status = 'pending' AND scheduled_at > now()`,
+      [medicationId],
+      client,
+    );
+
+    return stopped;
+  };
+
+  /**
    * Deletes every medication belonging to a user.
    * @param {{userId: string, client?: import('pg').PoolClient|null}} params
    * @returns {Promise<number>} rows deleted.
@@ -61,5 +108,5 @@ export function createMedicationsRepository({ pool }) {
     return result.rowCount;
   };
 
-  return { createMany, deleteAllForUser };
+  return { createMany, stop, deleteAllForUser };
 }

@@ -15,8 +15,14 @@ export const HHMM = z
 
 /**
  * How long a medication runs for: a number of days, a number of doses, or
- * open-ended. Absent means the same as `ongoing` — the model omits it when
- * the prescription doesn't say.
+ * open-ended.
+ *
+ * Absent is NOT the same as `ongoing`, and the difference decides whether
+ * the user gets reminders at all. `ongoing` means the prescription said to
+ * keep taking it, so the scheduler reminds indefinitely (every reminder
+ * carries a stop button). Absent means the model read no duration — the
+ * course length is unknown, so no doses are materialized rather than
+ * guessing at a schedule to nag about.
  */
 export const durationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('days'), value: z.number().int().min(1).max(365) }),

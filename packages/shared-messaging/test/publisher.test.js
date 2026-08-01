@@ -40,7 +40,7 @@ describe('createPublisher', () => {
     const { connection, channel } = fakeConnection();
     const publisher = createPublisher({ connection, logger });
 
-    await expect(publisher.publish('reminder.due', event)).rejects.toThrow(/no event schema/);
+    await expect(publisher.publish('medication.expired', event)).rejects.toThrow(/no event schema/);
     expect(channel.publish).not.toHaveBeenCalled();
   });
 
