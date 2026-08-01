@@ -40,9 +40,21 @@ describe('DEFAULT_ALLOWLIST', () => {
       'bucket',
       'callbackAction',
       'medicationCount',
+      'materialized',
+      'reminded',
     ]) {
       expect(DEFAULT_ALLOWLIST.has(field)).toBe(true);
     }
+  });
+
+  it('lets the scheduler heartbeat carry real numbers', () => {
+    // These are counts derived from rowCount — a cardinality, not content,
+    // so there is no path by which a medicine name reaches them. Redacted
+    // they made the one line the scheduler logs completely uninformative.
+    expect(redactFields({ materialized: 96, reminded: 4 })).toEqual({
+      materialized: 96,
+      reminded: 4,
+    });
   });
 
   it('never allows a field that can carry extracted text or model output', () => {

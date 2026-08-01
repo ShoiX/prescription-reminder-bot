@@ -44,12 +44,23 @@ describe('handleCommandMessage', () => {
   it('nudges the user toward sending a photo when the text is not a command', async () => {
     await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: 'hello' }, logger, deps });
 
-    expect(bot.sendMessage).toHaveBeenCalledWith(7, 'Send me a photo of your prescription to get started.');
+    expect(bot.sendMessage).toHaveBeenCalledWith(7, expect.stringContaining('Send me a photo'));
+  });
+
+  it('lists the available commands, since a mistyped one lands here too', async () => {
+    await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: 'hello' }, logger, deps });
+
+    const [, text] = bot.sendMessage.mock.calls[0];
+    for (const command of ['/start', '/help', '/delete_my_data']) {
+      expect(text).toContain(command);
+    }
   });
 
   it('falls back to the hint for an unrecognized command', async () => {
     await handleCommandMessage({ bot, msg: { chat: { id: 7 }, from: { id: 99 }, text: '/nope' }, logger, deps });
 
-    expect(bot.sendMessage).toHaveBeenCalledWith(7, 'Send me a photo of your prescription to get started.');
+    const [, text] = bot.sendMessage.mock.calls[0];
+    expect(text).toContain('Send me a photo');
+    expect(text).toContain('/help');
   });
 });

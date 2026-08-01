@@ -9,7 +9,17 @@ const COMMANDS = {
   '/help': getHelpMessage,
 };
 
-const FALLBACK_REPLY = 'Send me a photo of your prescription to get started.';
+// Shown for anything that isn't a recognised command — which is also when
+// someone has just mistyped one, so it lists what's actually available
+// rather than only pointing at /help.
+const FALLBACK_REPLY = [
+  'Send me a photo of your prescription to get started.',
+  '',
+  'Commands:',
+  '/start — what this bot does',
+  '/help — how to use it, step by step',
+  '/delete_my_data — permanently delete everything I hold about you',
+].join('\n');
 
 /**
  * Looks up a handler for a '/'-prefixed command and returns its reply
