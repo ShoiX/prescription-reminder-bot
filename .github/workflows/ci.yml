@@ -36,13 +36,10 @@ jobs:
 
   build:
     name: Build ${{ matrix.service }}
-    # Only the two services that are actually implemented. scheduler and
-    # notifier are still TODO stubs; building them would publish images
-    # that exit immediately.
     strategy:
       fail-fast: false
       matrix:
-        service: [bot-gateway, parser-worker]
+        service: [bot-gateway, parser-worker, scheduler, notifier]
 
     # Never publish an image from a commit whose tests failed.
     needs: test

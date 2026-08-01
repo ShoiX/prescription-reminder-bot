@@ -16,6 +16,7 @@ import { createToggleMedicationSelection } from './use-cases/toggle-medication-s
 import { createConfirmMedications } from './use-cases/confirm-medications.js';
 import { createDiscardPrescription } from './use-cases/discard-prescription.js';
 import { createDeleteUserData } from './use-cases/delete-user-data.js';
+import { createStopMedication } from './use-cases/stop-medication.js';
 import { DEFAULT_TIMEZONE } from './dates/timezone.js';
 
 const env = loadEnv([
@@ -76,6 +77,7 @@ Object.assign(deps, {
     logger,
   }),
   discardPrescription: createDiscardPrescription({ bot, prescriptions, imageStore, logger }),
+  stopMedication: createStopMedication({ bot, pool, medications, logger }),
   deleteUserData: createDeleteUserData({
     bot,
     pool,

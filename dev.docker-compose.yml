@@ -79,6 +79,8 @@ services:
     build:
       context: .
       dockerfile: services/scheduler/dev.Dockerfile
+    env_file:
+      - services/scheduler/.env
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq
@@ -95,6 +97,10 @@ services:
     build:
       context: .
       dockerfile: services/notifier/dev.Dockerfile
+    env_file:
+      # TELEGRAM_BOT_TOKEN — the same bot as bot-gateway. This service only
+      # sends; bot-gateway owns every inbound update.
+      - services/notifier/.env
     environment:
       DATABASE_URL: postgres://prescription_bot:prescription_bot@postgres:5432/prescription_bot
       RABBITMQ_URL: amqp://rabbitmq

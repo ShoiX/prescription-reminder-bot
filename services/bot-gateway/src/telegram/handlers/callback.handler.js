@@ -81,6 +81,17 @@ export function createCallbackHandler({ bot, deps, logger }) {
         await answer(query.id);
         return;
 
+      case CALLBACK_ACTIONS.STOP_MEDICATION:
+        // Carries a medication id rather than a prescription id, so it
+        // takes the id from its own field instead of `context`.
+        await deps.stopMedication({
+          medicationId: parsed.medicationId,
+          userId: user.id,
+          message: query.message,
+        });
+        await answer(query.id);
+        return;
+
       case CALLBACK_ACTIONS.DELETE_DATA:
         await deps.deleteUserData({ userId: user.id, message: query.message });
         await answer(query.id);

@@ -8,11 +8,9 @@ The repository is an npm workspaces monorepo (`services/*` + `packages/*`,
 root `package.json`). The parse pipeline is implemented end to end:
 `bot-gateway` (ingest, confirmation keyboard, `/delete_my_data`) and
 `parser-worker` (both SageMaker hops), plus all five shared packages.
-`scheduler` and `notifier` are still scaffolded (`package.json` + a single
-TODO-marked `src/index.js`) — don't assume they do anything without
-checking the TODO comment in each. No reminder is ever sent yet: confirmed
-medications land in the `medications` table and stop there, because nothing
-materializes `doses`.
+`scheduler` and `notifier` are implemented too, so the loop is closed:
+confirmed medications produce `doses`, and due doses become Telegram
+reminders carrying a button that stops that medication.
 
 The pipeline's own contracts, all defined in shared packages rather than
 per service:
@@ -118,9 +116,16 @@ scheduler (ticker) --[reminder.due]--> notifier --> Telegram
   tradeoff, not a latency target. This is deliberately two endpoints, not
   one — see `infra/sagemaker/README.md` for the two other designs that were
   tried and hit real, confirmed failures before landing here.
-- **scheduler** — materializes upcoming doses from confirmed medications and
-  claims due ones on a ticker (every 15 minutes).
-- **notifier** — sends the reminder message at the scheduled time.
+- **scheduler** — every 15 minutes, materializes the next 7 days of doses
+  from active medications and claims the ones now due. All calendar and
+  timezone arithmetic happens in SQL (`AT TIME ZONE`), so the service never
+  builds a `Date` from stored data; the only JavaScript is
+  `dailyTimesFor()`, which turns a schedule into times of day. A dose more
+  than 2 hours overdue is never sent — a catch-up burst after an outage
+  would hand the user doses meant to be spaced hours apart.
+- **notifier** — consumes `reminder.due` and sends the message. Send-only:
+  bot-gateway owns every inbound update, including the taps on the stop
+  button this service attaches.
 
 Key design decisions to preserve when extending this system:
 - No deterministic pre-parser/regex fallback for sig structuring — every
@@ -141,10 +146,10 @@ prescription_bot/
 ├── infra/sagemaker/          # PaddleOCR-VL + MedGemma: 2 independent SageMaker Async endpoints, deploy script + container defs
 ├── infra/aws/               # SQS results queue, queue policy, SNS subscriptions, parser-worker IAM, S3 lifecycle
 ├── services/
-│   ├── bot-gateway/          # implemented (echo-bot seed)
+│   ├── bot-gateway/          # implemented — ingest, confirmation, stop button
 │   ├── parser-worker/        # implemented — chains both SageMaker hops
-│   ├── scheduler/            # scaffolded, not yet implemented
-│   └── notifier/             # scaffolded, not yet implemented
+│   ├── scheduler/            # implemented — materializes doses, claims due ones
+│   └── notifier/             # implemented — sends the reminder + stop button
 └── packages/
     ├── shared-config/        # implemented — env loading
     ├── shared-logger/        # implemented — structured logger + redaction allowlist

@@ -3,58 +3,32 @@ import {
   CALLBACK_ACTIONS,
   decodeCallbackData,
   encodeCallbackData,
+  encodeStopMedicationData,
 } from '../../../src/telegram/callback-data.js';
 
-describe('encodeCallbackData', () => {
-  it('encodes a toggle with its index', () => {
-    expect(encodeCallbackData({ prescriptionId: '123', action: CALLBACK_ACTIONS.TOGGLE, index: 0 })).toBe(
-      'rx:123:t:0',
-    );
+// The implementation moved to @prescription-bot/shared-schemas, where the
+// notifier can reach it too — behaviour is covered by that package's own
+// tests. What matters here is that this service's import path still works,
+// since every existing call site depends on it.
+describe('callback-data re-export', () => {
+  it('exposes the actions, including the one the notifier builds', () => {
+    expect(CALLBACK_ACTIONS.SAVE).toBe('save');
+    expect(CALLBACK_ACTIONS.STOP_MEDICATION).toBe('stopmed');
   });
 
-  it('encodes an action with no index', () => {
-    expect(encodeCallbackData({ prescriptionId: '123', action: CALLBACK_ACTIONS.SAVE })).toBe('rx:123:save');
+  it('round-trips a prescription action', () => {
+    expect(decodeCallbackData(encodeCallbackData({ prescriptionId: '123', action: 't', index: 0 })))
+      .toMatchObject({ prescriptionId: '123', action: 't', index: 0 });
   });
 
-  it('stays within Telegram’s 64-byte callback_data limit at full width', () => {
-    const data = encodeCallbackData({
-      prescriptionId: '9223372036854775807',
-      action: CALLBACK_ACTIONS.TOGGLE,
-      index: 19,
-    });
-    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
-  });
-
-  it('round-trips through decode', () => {
-    const data = encodeCallbackData({ prescriptionId: '123', action: CALLBACK_ACTIONS.TOGGLE, index: 2 });
-    expect(decodeCallbackData(data)).toEqual({ prescriptionId: '123', action: 't', index: 2 });
-  });
-});
-
-describe('decodeCallbackData', () => {
-  it('decodes an action with no index as a null index', () => {
-    expect(decodeCallbackData('rx:123:discard')).toEqual({
-      prescriptionId: '123',
-      action: 'discard',
-      index: null,
+  it('round-trips a medication action', () => {
+    expect(decodeCallbackData(encodeStopMedicationData({ medicationId: '456' }))).toMatchObject({
+      medicationId: '456',
+      action: 'stopmed',
     });
   });
 
-  it('rejects malformed data', () => {
-    for (const data of ['', 'rx:123', 'rx:abc:save', 'rx:123:explode', 'nope:123:save', 'rx:123:t:x']) {
-      expect(decodeCallbackData(data)).toBeNull();
-    }
-  });
-
-  it('rejects a missing payload rather than throwing', () => {
-    expect(decodeCallbackData(undefined)).toBeNull();
-  });
-
-  it('rejects an index beyond the largest possible medication list', () => {
-    expect(decodeCallbackData('rx:123:t:99')).toBeNull();
-  });
-
-  it('is anchored, so trailing content cannot smuggle a second instruction', () => {
-    expect(decodeCallbackData('rx:123:save\nrx:999:save')).toBeNull();
+  it('still rejects malformed data', () => {
+    expect(decodeCallbackData('garbage')).toBeNull();
   });
 });
