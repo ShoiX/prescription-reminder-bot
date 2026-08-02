@@ -1,0 +1,130 @@
+# Production deploy. Unlike dev.docker-compose.yml (which builds from
+# source and bind-mounts src/ for live reload), this pulls prebuilt images
+# from GHCR — the same ones .github/workflows/ci.yml pushes on every push
+# to main, tagged `latest` and `<commit-sha>`. Pin IMAGE_TAG to a sha for
+# anything that isn't a throwaway environment; see .env.example.
+#
+# Only bot-gateway is reachable from the host (it's the Telegram webhook
+# target). Postgres and RabbitMQ stay on the compose-internal network —
+# nothing else needs to reach them from outside this stack.
+#
+# Run from this directory: `docker compose --env-file .env pull && docker
+# compose --env-file .env up -d`.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Same self-init mechanism as dev: Postgres runs every *.sql file in
+      # here on first boot of an empty data directory, and never again
+      # after that. The schema is locked as-is (see CLAUDE.md) — to apply
+      # a changed schema.sql, `docker compose down -v` to wipe the volume
+      # and reinitialize. Read-only: this container only ever reads it.
+      - ../db/schema:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      # Queues, exchanges, and unacked/unread messages live in Mnesia on
+      # disk — without this volume a container recreate silently drops
+      # anything still queued (e.g. reminder.due events not yet consumed).
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      # Not `ping` — that only checks the Erlang node is responsive, which
+      # goes healthy before the AMQP listener on 5672 finishes binding
+      # (the management plugin adds boot time). Consumers racing that gap
+      # get ECONNREFUSED and crash before rabbitmq-diagnostics ever
+      # reports otherwise. check_port_connectivity verifies every
+      # configured listener, including 5672, actually accepts connections.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  bot-gateway:
+    image: ${REGISTRY}/${IMAGE_NAMESPACE}/bot-gateway:${IMAGE_TAG}
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      PORT: 5000
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  parser-worker:
+    image: ${REGISTRY}/${IMAGE_NAMESPACE}/parser-worker:${IMAGE_TAG}
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  scheduler:
+    image: ${REGISTRY}/${IMAGE_NAMESPACE}/scheduler:${IMAGE_TAG}
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  notifier:
+    image: ${REGISTRY}/${IMAGE_NAMESPACE}/notifier:${IMAGE_TAG}
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
