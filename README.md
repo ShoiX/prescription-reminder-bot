@@ -4,10 +4,20 @@ A Telegram bot that reads photos of prescriptions (handwritten or printed),
 extracts the medication, instructions, and dosing schedule using self-hosted
 vision/language models, and reminds the user when it's time to take each dose.
 
+**Try it:** [@jerryco_med_bot](https://t.me/jerryco_med_bot) on Telegram.
+
 > **Not a medical device.** This is a personal-use demonstration project.
 > Telegram is not a HIPAA/DPA-compliant transport, and no output from this
 > system should be trusted without the user's own review — see
 > [Human-in-the-loop](#human-in-the-loop) below.
+
+---
+
+## Screenshots
+
+| Upload a prescription | Confirm the parsed meds | Reminder in action |
+|---|---|---|
+| ![Uploading a photo of a prescription](assets/1_med_upload.JPEG) | ![Confirming the extracted medications](assets/2_med_confirm.JPEG) | ![A dose reminder with a stop button](assets/3_med_remind.JPEG) |
 
 ---
 
